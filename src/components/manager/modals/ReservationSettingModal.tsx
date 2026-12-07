@@ -35,8 +35,9 @@ class ModalErrorBoundary extends Component<{children: React.ReactNode, onClose: 
 
 import { useReservationForm } from '../../../hooks/useReservationForm';
 import { useRestaurantData } from '../../../context/RestaurantDataContext';
-import { getAvailableReservationSlots } from '../../../utils/reservationValidator';
+import { getAvailableReservationSlots, validateTableMonopoly } from '../../../utils/reservationValidator';
 import { generateReservationNo } from '../ManagerDashboardUtils';
+import { getTaipeiTimeComponents } from '@sabay/shared';
 import { useMemo, useCallback } from 'react';
 
 export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = ({
@@ -51,23 +52,23 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
   const { operatingHours, restDays } = useRestaurantData();
 
   const todayDateStr = useMemo(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate()
-    ).padStart(2, '0')}`;
+    return getTaipeiTimeComponents(Date.now()).dateStr;
   }, []);
 
   const maxThreeMonthsDateStr = useMemo(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 3);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate()
+    const [yr, mo, dy] = todayDateStr.split('-').map(Number);
+    const d = new Date(Date.UTC(yr, mo - 1, dy));
+    d.setUTCMonth(d.getUTCMonth() + 3);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      d.getUTCDate()
     ).padStart(2, '0')}`;
-  }, []);
+  }, [todayDateStr]);
 
   const generateCandidateSlots = useCallback(
     (targetDate: string) => {
-      return getAvailableReservationSlots(targetDate, operatingHours, restDays);
+      return getAvailableReservationSlots(targetDate, operatingHours, restDays, new Date(), {
+        bypassAdvanceHours: true,
+      });
     },
     [operatingHours, restDays]
   );
@@ -85,6 +86,8 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
     copiedLinkNotice, setCopiedLinkNotice,
     resError,
     resSuccess,
+    setIsManualTableSelection,
+    isSubmitting,
     managerResAvailability,
     managerDesignatedCapacity,
     handleReservationSaveSubmit
@@ -346,14 +349,28 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
                 </div>
                 <div className="w-full bg-[#1e1e1e] border border-white/10 rounded p-1.5 text-white max-h-36 overflow-y-auto space-y-1">
                   {(() => {
-                    const currentSelectedCapacity = tables
-                      .filter((t) => resTableInputs.includes(t.id))
-                      .reduce((sum, t) => sum + (t.maxCapacity || 4), 0);
+                    const sortedTables = [...tables].sort((a, b) => {
+                      const numA = parseInt(a.id, 10);
+                      const numB = parseInt(b.id, 10);
+                      if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+                        return numA - numB;
+                      }
+                      return String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+                    });
+                    const selectedTableObjs = sortedTables.filter((t) => resTableInputs.includes(t.id));
+                    const availableIds = new Set(
+                      (managerResAvailability.availableTables || []).map((t) => t.id)
+                    );
+                    const hasWindowCheck = Boolean(resDateInput && resTimeInput);
 
-                    return tables.map((t) => {
+                    return sortedTables.map((t) => {
                       const isChecked = resTableInputs.includes(t.id);
-                      // 防獨占核心規則：用餐人數尚未達到當前已選桌位的桌席人數上限時，禁止加選其他桌席
-                      const isDisabled = !isChecked && currentSelectedCapacity >= resGuestsInput;
+                      const isBookedInWindow = hasWindowCheck && !availableIds.has(t.id);
+                      // 防獨占核心規則：統一使用 validateTableMonopoly 檢查加選此桌是否合法
+                      const monopolyIfAdded = !isChecked
+                        ? validateTableMonopoly([...selectedTableObjs, t], resGuestsInput)
+                        : { valid: true };
+                      const isDisabled = (!isChecked && !monopolyIfAdded.valid) || (!isChecked && isBookedInWindow);
 
                       return (
                         <label
@@ -362,9 +379,11 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
                             isDisabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-white/5'
                           }`}
                           title={
-                            isDisabled
-                              ? `現有已選桌席容量 (${currentSelectedCapacity}人) 已足以容納用餐人數 (${resGuestsInput}人)，若需加選其他桌請先調高用餐人數`
-                              : undefined
+                            isBookedInWindow && !isChecked
+                              ? '此桌位在所選時段前後 3 小時內已被預訂'
+                              : !monopolyIfAdded.valid && !isChecked
+                                ? monopolyIfAdded.error
+                                : undefined
                           }
                         >
                           <input
@@ -372,6 +391,7 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
                             checked={isChecked}
                             disabled={isDisabled}
                             onChange={(e) => {
+                              setIsManualTableSelection(true);
                               if (e.target.checked) {
                                 setResTableInputs((prev) => [...prev, t.id]);
                               } else {
@@ -382,9 +402,13 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
                           />
                           <span className="text-xs">
                             {t.id} 號桌位 {t.maxCapacity ? `(上限 ${t.maxCapacity}人)` : '(上限 4人)'}
-                            <span className="text-zinc-400 ml-1 text-[10px]">
-                              (現狀: {t.status === 'preserved' ? '保留中' : t.status === 'in_use' ? '用餐中' : '空閒'})
-                            </span>
+                            {isBookedInWindow ? (
+                              <span className="text-rose-400 ml-1 text-[10px] font-bold">(此時段已訂)</span>
+                            ) : (
+                              <span className="text-zinc-400 ml-1 text-[10px]">
+                                (現狀: {t.status === 'preserved' ? '保留中' : t.status === 'in_use' ? '用餐中' : '空閒'})
+                              </span>
+                            )}
                           </span>
                         </label>
                       );
@@ -428,7 +452,7 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
                     const currentNo = resNoInput || generateReservationNo(resDateInput, reservations);
                     setResNoInput(currentNo);
                     const origin = window.location.origin;
-                    const link = `${origin}/?reservationNo=${encodeURIComponent(currentNo)}&tableNumber=${encodeURIComponent(
+                    const link = `${origin}/?reservationNo=${encodeURIComponent(currentNo)}&table=${encodeURIComponent(
                       resTableInputs.join(',') || '1'
                     )}&resName=${encodeURIComponent(resNameInput || '預約顧客')}&resDate=${encodeURIComponent(
                       resDateInput
@@ -506,9 +530,10 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
           </button>
           <button
             type="submit"
-            className="px-4 py-1.5 bg-[#E5B453] hover:bg-amber-400 text-slate-900 font-extrabold rounded transition cursor-pointer shadow-md"
+            disabled={isSubmitting}
+            className="px-4 py-1.5 bg-[#E5B453] hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-900 font-extrabold rounded transition cursor-pointer shadow-md"
           >
-            儲存預約
+            {isSubmitting ? '儲存中...' : '儲存預約'}
           </button>
         </div>
       </form>

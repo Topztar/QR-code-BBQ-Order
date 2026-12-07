@@ -117,10 +117,9 @@ export interface TableSlice {
   editingTableObj: TableConfig | null;
   setEditingTableObj: (obj: TableConfig | null) => void;
   
-  tableError: string | null;
+  /** @deprecated No-op shim retained for ManagerDashboard compatibility */
   setTableError: (val: string | null) => void;
-  
-  tableSuccess: string | null;
+  /** @deprecated No-op shim retained for ManagerDashboard compatibility */
   setTableSuccess: (val: string | null) => void;
   
   selectedFineTuneTableId: string | null;

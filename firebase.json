@@ -130,7 +130,7 @@
         ]
       },
       {
-        "source": "/@(admin|kitchen|cashier|customer|orders|terminal)/**",
+        "source": "/@(admin|kitchen|cashier|customer|order|orders|reserve|terminal)/**",
         "headers": [
           {
             "key": "Cache-Control",
@@ -139,7 +139,7 @@
         ]
       },
       {
-        "source": "/@(admin|kitchen|cashier|customer|orders|terminal)",
+        "source": "/@(admin|kitchen|cashier|customer|order|orders|reserve|terminal)",
         "headers": [
           {
             "key": "Cache-Control",

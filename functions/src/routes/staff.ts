@@ -3,7 +3,8 @@ import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
-import { hashPin, invalidateAuthCache } from '../auth';
+import { getTaipeiTimeComponents } from '@sabay/shared';
+import { hashPin, invalidateAuthCache, safeConstantTimeEqual, recordActiveSessionToken } from '../auth';
 
 
 // ============================================================
@@ -81,7 +82,7 @@ post('/staff/pin/check-path', pinRateLimiter, async (req, res) => {
       await credsRef.set({ staffPinHash: storedHash }, { merge: true });
     }
     const inputHash = hashPin(pathPin);
-    if (inputHash === storedHash) {
+    if (safeConstantTimeEqual(inputHash, storedHash)) {
       if (currentFailedAttempts > 0 || lockedUntil) {
         await credsRef.set({ failedAttempts: 0, lockedUntil: null }, { merge: true });
       }
@@ -114,7 +115,7 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
   }
   const pin = body.pin;
   if (!pin || typeof pin !== 'string') {
-    return res.status(400).json({ success: false, error: '請輸入有效的 6 位數金鑰', receivedBody: body });
+    return res.status(400).json({ success: false, error: '請輸入有效的 6 位數金鑰' });
   }
 
   try {
@@ -148,19 +149,15 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
     }
 
     const inputHash = hashPin(pin);
-    if (inputHash === storedHash) {
+    if (safeConstantTimeEqual(inputHash, storedHash)) {
       const sessionToken = `st_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
       const tokenExpiresAt = now + (8 * 60 * 60 * 1000); // 8 小時有效期
 
+      await recordActiveSessionToken(db, sessionToken, tokenExpiresAt);
       await credsRef.set({
-        activeSessionToken: sessionToken,
-        tokenExpiresAt,
-        lastLoginAt: new Date().toISOString(),
         failedAttempts: 0,
         lockedUntil: null
       }, { merge: true });
-
-      invalidateAuthCache();
 
       let firebaseCustomToken = null;
       try {
@@ -234,7 +231,7 @@ put('/staff/pin', requireStaffAuth, async (req, res) => {
       storedHash = hashPin(legacyPin);
     }
 
-    if (hashPin(currentPin) !== storedHash) {
+    if (!safeConstantTimeEqual(hashPin(currentPin), storedHash)) {
       return res.status(400).json({ error: '目前金鑰輸入錯誤！' });
     }
 
@@ -287,7 +284,7 @@ post('/takeout/scan', takeoutScanLimiter, async (_req, res) => {
       const systemDoc = await t.get(systemRef);
       let seq = systemDoc.data()?.liveTakeoutSeq || 0;
       let lastDate = systemDoc.data()?.lastTakeoutDate || '';
-      const today = new Date().toDateString();
+      const today = getTaipeiTimeComponents().dateStr;
 
       if (today !== lastDate) {
         seq = 0;

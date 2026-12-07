@@ -1,10 +1,19 @@
 import express from 'express';
+import * as crypto from 'crypto';
 import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
-import { validateReservationPayload, validateReservationCapacityAndHoarding } from '../validators';
-import { createGetCachedSettings } from '../helpers';
+import {
+  parseTableIds,
+  parseTimeToMinutes,
+  getTaipeiTimeComponents,
+} from '@sabay/shared';
+import {
+  sanitizeString,
+  validateReservationPayload,
+  validateReservationCapacityAndHoarding,
+} from '../validators';
 import { invalidatePublicBootstrapCache } from './bootstrap';
-import { getStoredActiveToken } from '../auth';
+import { verifyStaffToken } from '../auth';
 
 type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
 
@@ -16,6 +25,20 @@ export interface RouteContext {
   sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
 }
 
+const VALID_TABLE_STATUSES = new Set(['available', 'preserved', 'in_use', 'pending_checkout', 'cleaning']);
+const VALID_PRESERVED_SOURCES = new Set(['reservation', 'manual']);
+const VALID_RESERVATION_STATUSES = new Set([
+  'pending',
+  'confirmed',
+  'upcoming',
+  'seated',
+  'completed',
+  'checked_out',
+  'cancelled',
+]);
+const ACTIVE_VERIFY_STATUSES = new Set(['pending', 'confirmed', 'upcoming', 'seated']);
+const SAFE_TABLE_ID_REGEX = /^[a-zA-Z0-9_-]{1,32}$/;
+
 let cachedTablesData: { data: any; timestamp: number } | null = null;
 const TABLES_CACHE_TTL_MS = 10 * 1000;
 
@@ -24,47 +47,121 @@ export function invalidateTablesCache() {
 }
 
 /**
- * 取得台灣時區 (Asia/Taipei) 當前日期：YYYY-MM-DD
+ * Masks customer name PII from table `preservedFor` on unauthenticated/public responses
+ * while keeping the reservation time informative (e.g. "林大明 (18:00)" -> "已預約 (18:00)").
  */
-function getTaiwanDateString(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+export function maskPreservedForPublic(preservedFor: unknown): string {
+  if (typeof preservedFor !== 'string') return '';
+  const trimmed = preservedFor.trim();
+  if (!trimmed) return '';
+  const timeMatch = trimmed.match(/\((\d{1,2}:\d{2})\)/);
+  return timeMatch ? `已預約 (${timeMatch[1]})` : '已預約';
 }
 
-/**
- * 取得台灣時區當前的小時與分鐘
- */
-function getTaiwanTimeParts(date: Date = new Date()): { hours: number; minutes: number } {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei',
-    hour: 'numeric',
-    minute: 'numeric',
-    hour12: false,
-  }).formatToParts(date);
+function getTaiwanDateString(nowMs: number = Date.now()): string {
+  return getTaipeiTimeComponents(nowMs).dateStr;
+}
 
-  let hours = 0;
-  let minutes = 0;
-  for (const p of parts) {
-    if (p.type === 'hour') hours = parseInt(p.value, 10);
-    if (p.type === 'minute') minutes = parseInt(p.value, 10);
+function getTaiwanMaxDateString(monthsAhead: number = 3): string {
+  const tw = getTaipeiTimeComponents();
+  const maxUtc = new Date(Date.UTC(tw.year, tw.month - 1, tw.date));
+  maxUtc.setUTCMonth(maxUtc.getUTCMonth() + monthsAhead);
+  return `${maxUtc.getUTCFullYear()}-${String(maxUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(maxUtc.getUTCDate()).padStart(2, '0')}`;
+}
+
+function sanitizeTableWritePayload(body: any, isCreate: boolean): { isValid: boolean; data?: Record<string, any>; error?: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { isValid: false, error: '無效的桌位資料格式' };
   }
-  return { hours: hours === 24 ? 0 : hours, minutes };
-}
+  const out: Record<string, any> = {};
 
-function parseTimeToMinutes(t: string): number {
-  if (!t) return 0;
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
+  if (isCreate) {
+    const id = sanitizeString(body.id, 32);
+    if (!id || !SAFE_TABLE_ID_REGEX.test(id)) {
+      return { isValid: false, error: '無效的桌號 ID 格式（僅允許英數、底線與連字號，1-32字元）' };
+    }
+    out.id = id;
+  }
+
+  if (body.qrCodeUrl !== undefined) {
+    out.qrCodeUrl = sanitizeString(body.qrCodeUrl, 500);
+  } else if (isCreate) {
+    out.qrCodeUrl = '';
+  }
+
+  if (body.status !== undefined) {
+    const status = sanitizeString(body.status, 30);
+    if (!VALID_TABLE_STATUSES.has(status)) {
+      return { isValid: false, error: `無效的桌位狀態: ${status}` };
+    }
+    out.status = status;
+  } else if (isCreate) {
+    out.status = 'available';
+  }
+
+  if (body.preservedFor !== undefined) {
+    out.preservedFor = sanitizeString(body.preservedFor, 100);
+  } else if (isCreate) {
+    out.preservedFor = '';
+  }
+
+  if (body.preservedSource !== undefined) {
+    if (body.preservedSource === null || body.preservedSource === '') {
+      out.preservedSource = null;
+    } else {
+      const src = sanitizeString(body.preservedSource, 30);
+      if (!VALID_PRESERVED_SOURCES.has(src)) {
+        return { isValid: false, error: `無效的保留來源: ${src}` };
+      }
+      out.preservedSource = src;
+    }
+  }
+
+  if (body.mergedWith !== undefined) {
+    out.mergedWith = sanitizeString(body.mergedWith, 50);
+  }
+
+  if (body.maxCapacity !== undefined) {
+    const cap = Number(body.maxCapacity);
+    if (!Number.isFinite(cap) || !Number.isInteger(cap) || cap < 1 || cap > 100) {
+      return { isValid: false, error: '桌位人數上限必須為 1 至 100 的整數' };
+    }
+    out.maxCapacity = cap;
+  } else if (isCreate) {
+    out.maxCapacity = 4;
+  }
+
+  if (body.positionX !== undefined) {
+    const px = Number(body.positionX);
+    if (!Number.isFinite(px) || px < -1000 || px > 10000) {
+      return { isValid: false, error: '無效的 X 座標值' };
+    }
+    out.positionX = px;
+  }
+
+  if (body.positionY !== undefined) {
+    const py = Number(body.positionY);
+    if (!Number.isFinite(py) || py < -1000 || py > 10000) {
+      return { isValid: false, error: '無效的 Y 座標值' };
+    }
+    out.positionY = py;
+  }
+
+  if (body.cleaningStartedAt !== undefined) {
+    out.cleaningStartedAt = body.cleaningStartedAt === null ? null : sanitizeString(body.cleaningStartedAt, 50);
+  }
+
+  if (!isCreate && Object.keys(out).length === 0) {
+    return { isValid: false, error: '未提供有效的桌位更新欄位' };
+  }
+
+  return { isValid: true, data: out };
 }
 
 export function registerTablesRoutes(app: express.Application, ctx: RouteContext) {
   const { db, requireStaffAuth, createRateLimiter, sendErrorResponse } = ctx;
-  const getCachedSettings = createGetCachedSettings(db);
   const reservationRateLimiter = createRateLimiter(15, 60 * 1000, '預約提交');
+  const verifyReservationLimiter = createRateLimiter(30, 60 * 1000, '訂位單號驗證');
 
   // 雙路徑路由包裝器
   const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
@@ -72,14 +169,41 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
   const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
   const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
 
-  get('/tables', async (_req, res) => {
+  get('/tables', async (req, res) => {
     try {
       const nowMs = Date.now();
-      res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=10, stale-while-revalidate=15');
-      if (cachedTablesData && (nowMs - cachedTablesData.timestamp < TABLES_CACHE_TTL_MS)) {
-        return res.json(cachedTablesData.data);
+      let isStaffRequest = false;
+      const authHeader = req?.headers?.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        const token = authHeader.split('Bearer ')[1]?.trim();
+        if (token) {
+          const check = await verifyStaffToken(db, token);
+          if (check.valid) isStaffRequest = true;
+        }
       }
-      const snapshot = await db.collection('tables').select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'mergedWith').get();
+
+      if (isStaffRequest || Boolean(authHeader)) {
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=10, stale-while-revalidate=15');
+      }
+      res.setHeader('Vary', 'Authorization');
+
+      const formatForCaller = (list: any[]) =>
+        isStaffRequest
+          ? list
+          : list.map((tb) => ({
+              ...tb,
+              preservedFor: maskPreservedForPublic(tb.preservedFor),
+            }));
+
+      if (cachedTablesData && (nowMs - cachedTablesData.timestamp < TABLES_CACHE_TTL_MS)) {
+        return res.json(formatForCaller(cachedTablesData.data));
+      }
+      const snapshot = await db
+        .collection('tables')
+        .select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'preservedSource', 'mergedWith')
+        .get();
       const tables = snapshot.docs.map(doc => {
         const tb = doc.data() as any;
         if (tb.status === 'cleaning') {
@@ -96,10 +220,57 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
       });
 
       cachedTablesData = { data: tables, timestamp: nowMs };
-      res.json(tables);
+      res.json(formatForCaller(tables));
     } catch (error) {
       console.error('Error fetching tables:', error);
       sendErrorResponse(res, error);
+    }
+  });
+
+  // Public non-PII reservation verification endpoint for customer `?reservationNo=` banner
+  get('/reservations/verify', verifyReservationLimiter, async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      const no = sanitizeString(req.query.no, 50);
+      if (!no) {
+        return res.json({ valid: false });
+      }
+
+      let resData: any = null;
+      const byField = await db
+        .collection('reservations')
+        .where('reservationNo', '==', no)
+        .limit(1)
+        .get();
+      if (!byField.empty) {
+        resData = byField.docs[0].data();
+      } else {
+        const directDoc = await db.collection('reservations').doc(no).get();
+        if (directDoc.exists) {
+          resData = directDoc.data();
+        }
+      }
+
+      if (!resData) {
+        return res.json({ valid: false });
+      }
+
+      const todayStr = getTaiwanDateString();
+      const isActiveStatus = ACTIVE_VERIFY_STATUSES.has(String(resData.status || ''));
+      const isNotExpiredDate = !resData.date || String(resData.date).trim() >= todayStr;
+      if (!isActiveStatus || !isNotExpiredDate) {
+        return res.json({ valid: false });
+      }
+
+      return res.json({
+        valid: true,
+        reservationDate: resData.date || '',
+        reservationTime: resData.time || '',
+        tableNumber: resData.tableNumber || '',
+      });
+    } catch (error) {
+      console.error('Error verifying reservation:', error);
+      return sendErrorResponse(res, error);
     }
   });
 
@@ -110,7 +281,7 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
       // ⚡ 修正：強制使用台灣時區取得今日日期查詢
       const todayStr = getTaiwanDateString();
       const snapshot = await db.collection('reservations')
-        .select('id', 'customerName', 'phone', 'guestCount', 'tableNumber', 'date', 'time', 'status', 'notes', 'createdAt', 'reservationNo')
+        .select('id', 'customerName', 'phone', 'guestCount', 'tableNumber', 'date', 'time', 'status', 'notes', 'createdAt', 'seatedAt', 'reservationNo')
         .where('date', '>=', todayStr)
         .limit(100)
         .get();
@@ -123,7 +294,11 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
   });
 
   post('/tables', requireStaffAuth, async (req, res) => {
-    const data = req.body;
+    const validated = sanitizeTableWritePayload(req.body, true);
+    if (!validated.isValid || !validated.data) {
+      return res.status(400).json({ error: validated.error || '無效的桌位資料' });
+    }
+    const data = validated.data;
     try {
       await db.collection('tables').doc(data.id).set(data);
       invalidateTablesCache();
@@ -135,13 +310,23 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
   });
 
   put('/tables/:id', requireStaffAuth, async (req, res) => {
-    const id = req.params.id as string;
-    const updates = req.body;
+    const id = sanitizeString(req.params.id, 32);
+    if (!id || !SAFE_TABLE_ID_REGEX.test(id)) {
+      return res.status(400).json({ error: '無效的桌號 ID' });
+    }
+    const validated = sanitizeTableWritePayload(req.body, false);
+    if (!validated.isValid || !validated.data) {
+      return res.status(400).json({ error: validated.error || '無效的桌位更新資料' });
+    }
+    const updates = validated.data;
     try {
       if (updates.status === 'cleaning' && updates.cleaningStartedAt === undefined) {
         updates.cleaningStartedAt = new Date().toISOString();
       } else if (updates.status && updates.status !== 'cleaning') {
         updates.cleaningStartedAt = null;
+      }
+      if (updates.status && updates.status !== 'preserved' && updates.preservedSource === undefined) {
+        updates.preservedSource = null;
       }
       await db.collection('tables').doc(id).update(updates);
       invalidateTablesCache();
@@ -153,7 +338,10 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
   });
 
   del('/tables/:id', requireStaffAuth, async (req, res) => {
-    const id = req.params.id as string;
+    const id = sanitizeString(req.params.id, 32);
+    if (!id || !SAFE_TABLE_ID_REGEX.test(id)) {
+      return res.status(400).json({ error: '無效的桌號 ID' });
+    }
     try {
       await db.collection('tables').doc(id).delete();
       invalidateTablesCache();
@@ -172,47 +360,52 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
     }
     const data = validation.sanitizedData;
 
-    // Check 3 months reservation limit
-    const now = new Date();
-    now.setMonth(now.getMonth() + 3);
-    const maxDateStr = getTaiwanDateString(now);
+    // Check 3 months reservation limit (Asia/Taipei)
+    const maxDateStr = getTaiwanMaxDateString(3);
     if (data.date && data.date.trim() > maxDateStr) {
       return res.status(400).json({ error: `預約日期最多只能提前 3 個月 (最晚至 ${maxDateStr})！` });
     }
 
-    // ⚡ 修正：使用台灣時區計算「當日預約須提前 4 小時」規則
-    const todayDateStr = getTaiwanDateString();
+    // ⚡ 修正：使用台灣時區計算「當日預約須提前 4 小時」規則，並使用安全 Token 驗證 isStaffOverride
+    const twNow = getTaipeiTimeComponents();
+    const todayDateStr = twNow.dateStr;
     let validStaffOverride = false;
-    if ((req.body as any).isStaffOverride) {
-      const authHeader = req.headers.authorization;
+    if ((req.body as any)?.isStaffOverride) {
+      const authHeader = req?.headers?.authorization;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const token = authHeader.split('Bearer ')[1]?.trim();
         if (token) {
-          const storedAuth = await getStoredActiveToken(db);
-          if (storedAuth && storedAuth.token === token) {
-            const nowMs = Date.now();
-            if (!storedAuth.expiresAt || nowMs <= storedAuth.expiresAt) {
-              validStaffOverride = true;
-            }
+          const check = await verifyStaffToken(db, token);
+          if (check.valid) {
+            validStaffOverride = true;
           }
         }
       }
     }
 
     if (data.date && data.date.trim() === todayDateStr && !validStaffOverride) {
-      const targetMins = parseTimeToMinutes(data.time);
-      const twTime = getTaiwanTimeParts();
-      const currentMins = twTime.hours * 60 + twTime.minutes;
+      const targetMins = parseTimeToMinutes(data.time) ?? 0;
+      const currentMins = twNow.totalMinutes;
       if (targetMins < currentMins + 240) {
         return res.status(400).json({ error: '預約時間必須為現在時間 4 小時之後，避免與現場顧客發生桌席衝突！' });
       }
     }
 
-    const newReservation = {
-      id: data.id || ('res-' + Math.random().toString(36).substring(2, 11)),
+    // Server ALWAYS generates ID (prevents unauthenticated IDOR overwrite of existing reservations)
+    const serverId = `res-${crypto.randomBytes(6).toString('hex')}`;
+    const rawRequestedStatus = sanitizeString((req.body as any)?.status || '', 30);
+    const resolvedStatus =
+      validStaffOverride && VALID_RESERVATION_STATUSES.has(rawRequestedStatus) && rawRequestedStatus !== 'cancelled'
+        ? rawRequestedStatus
+        : 'pending';
+    const nowIso = new Date().toISOString();
+
+    const newReservation: Record<string, any> = {
       ...data,
-      status: data.status || 'pending',
-      createdAt: data.createdAt || new Date().toISOString()
+      id: serverId,
+      status: resolvedStatus,
+      createdAt: nowIso,
+      ...(resolvedStatus === 'seated' ? { seatedAt: nowIso } : {}),
     };
 
     try {
@@ -223,15 +416,14 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
         const tablesSnap = await transaction.get(db.collection('tables'));
 
         const allTables = tablesSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
-        const targetMins = parseTimeToMinutes(data.time);
+        const targetMins = parseTimeToMinutes(data.time) ?? 0;
 
         // 2. IN-MEMORY CONFLICT VALIDATION (3-Hour Window)
         const overlapping = dateReservationsSnap.docs
           .map(d => ({ id: d.id, ...d.data() } as any))
           .filter(r => {
-            if (r.id === newReservation.id) return false;
-            if (r.status === 'cancelled' || r.status === 'rejected') return false;
-            const rMins = parseTimeToMinutes(r.time);
+            if (r.status === 'cancelled' || r.status === 'rejected' || r.status === 'completed' || r.status === 'checked_out') return false;
+            const rMins = parseTimeToMinutes(r.time) ?? 0;
             return Math.abs(rMins - targetMins) < 180;
           });
 
@@ -240,8 +432,7 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
         // 2.1 Total Store Window Capacity Check
         const unavailableTableIds = new Set<string>();
         for (const r of overlapping) {
-          const rTables = String(r.tableNumber || '').split(',').map(t => t.trim()).filter(Boolean);
-          rTables.forEach(tId => unavailableTableIds.add(tId));
+          parseTableIds(r.tableNumber).forEach(tId => unavailableTableIds.add(tId));
         }
         const availableTables = allTables.filter(t => !unavailableTableIds.has(String(t.id).trim()));
         const availableWindowCapacity = availableTables.reduce((sum, t) => sum + (t.maxCapacity || 4), 0);
@@ -254,16 +445,24 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
           throw new Error(`CONFLICT:用餐人數 (${newGuestCount}人) 超過該時段（含3小時用餐時段）可容納之剩餘客席上限 (${availableWindowCapacity}人)！`);
         }
 
-        // 2.2 Selected Tables Capacity Check
-        const requestedTables = String(data.tableNumber).split(',').map(t => t.trim()).filter(Boolean);
+        // 2.2 Selected Tables Existence, Capacity, Anti-Monopoly & Anti-Hoarding Check (blocks ghost tables!)
+        const requestedTables = parseTableIds(data.tableNumber);
+        if (allTables.length > 0 && requestedTables.length === 0) {
+          throw new Error('HOARDING:請指定有效的預約桌號！');
+        }
         const requestedTableObjs = allTables.filter(t => requestedTables.includes(String(t.id).trim()));
+        if (allTables.length > 0 && requestedTableObjs.length !== requestedTables.length) {
+          const validIdSet = new Set(requestedTableObjs.map(t => String(t.id).trim()));
+          const unknownIds = requestedTables.filter(id => !validIdSet.has(id));
+          throw new Error(`HOARDING:指定的預約桌號不存在：【${unknownIds.join(', ')}】！`);
+        }
         const selectedTablesCapacity = requestedTableObjs.reduce((sum, t) => sum + (t.maxCapacity || 4), 0);
 
-        if (selectedTablesCapacity > 0 && selectedTablesCapacity < newGuestCount) {
+        if (allTables.length > 0 && selectedTablesCapacity < newGuestCount) {
           throw new Error(`CONFLICT:指定桌號加總人數上限 (${selectedTablesCapacity}人) 不足：不可低於用餐人數 (${newGuestCount}人)！`);
         }
 
-        // 2.2.1 Anti-monopoly Check: prevent occupying multiple tables when fewer tables suffice
+        // 2.2.1 Anti-monopoly Check
         if (requestedTables.length > 1 && requestedTableObjs.length > 1) {
           for (const tbl of requestedTableObjs) {
             if (selectedTablesCapacity - (tbl.maxCapacity || 4) >= newGuestCount) {
@@ -272,37 +471,52 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
           }
         }
 
-        // 2.2.2 Anti-hoarding Check: prevent malicious reservations where overflow > 3 while more compact combinations exist
-        const hoardingValidation = validateReservationCapacityAndHoarding(
-          requestedTableObjs,
-          newGuestCount,
-          availableTables
-        );
-        if (!hoardingValidation.isValid) {
-          throw new Error(`HOARDING:${hoardingValidation.error}`);
+        // 2.2.2 Anti-hoarding Check
+        if (allTables.length > 0) {
+          const hoardingValidation = validateReservationCapacityAndHoarding(
+            requestedTableObjs,
+            newGuestCount,
+            availableTables,
+            requestedTables
+          );
+          if (!hoardingValidation.isValid) {
+            throw new Error(`HOARDING:${hoardingValidation.error}`);
+          }
         }
 
         // 2.3 Table Conflict Check
         for (const r of overlapping) {
-          const rTables = String(r.tableNumber || '').split(',').map(t => t.trim()).filter(Boolean);
+          const rTables = parseTableIds(r.tableNumber);
           const conflictingTable = requestedTables.find(t => rTables.includes(t));
           if (conflictingTable) {
             throw new Error(`CONFLICT:預約時段衝突：【${conflictingTable} 桌】在 ${data.date} ${data.time} 前後 3 小時內已有預約 (${r.time} ${r.customerName})`);
           }
         }
 
-        // 3. WRITES: Atomically save reservation and update table status if today's reservation
+        // 3. WRITES: Atomically save reservation and sync ALL assigned tables for today
         transaction.set(db.collection('reservations').doc(newReservation.id), newReservation);
 
-        // ⚡ 修正：若為當日預約，將所有指定的合併桌位（支援多桌）標記為 preserved
-        if (newReservation.status === 'pending' && newReservation.tableNumber) {
-          if (newReservation.date === todayDateStr) {
+        if (newReservation.date === todayDateStr && requestedTables.length > 0) {
+          if (['pending', 'confirmed', 'upcoming'].includes(newReservation.status)) {
             for (const tId of requestedTables) {
               const tableDoc = allTables.find(t => String(t.id).trim() === tId);
               if (tableDoc) {
                 transaction.update(db.collection('tables').doc(tId), {
                   status: 'preserved',
-                  preservedFor: `${newReservation.customerName} (${newReservation.time})`
+                  preservedFor: `${newReservation.customerName} (${newReservation.time})`,
+                  preservedSource: 'reservation',
+                });
+              }
+            }
+          } else if (newReservation.status === 'seated') {
+            for (const tId of requestedTables) {
+              const tableDoc = allTables.find(t => String(t.id).trim() === tId);
+              if (tableDoc) {
+                transaction.update(db.collection('tables').doc(tId), {
+                  status: 'in_use',
+                  preservedFor: '',
+                  preservedSource: null,
+                  cleaningStartedAt: null,
                 });
               }
             }
@@ -314,7 +528,6 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
       invalidateTablesCache();
       invalidatePublicBootstrapCache();
 
-      // 🔔 預約成功後，由 Firestore Event Trigger (onReservationCreated) 在雲端背景自動異步發送通知，徹底消除 Serverless CPU 凍結反模式
       res.status(201).json(newReservation);
     } catch (error: any) {
       if (error instanceof Error && error.message.startsWith('CONFLICT:')) {
@@ -329,60 +542,227 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
   });
 
   put('/reservations/:id', requireStaffAuth, async (req, res) => {
-    const id = req.params.id as string;
-    const updates = req.body;
-    try {
-      if (updates.status === 'cancelled') {
-        // First get the reservation to know the table number
-        const doc = await db.collection('reservations').doc(id).get();
-        const resData = doc.data();
-        if (resData && resData.tableNumber) {
-          // ⚡ 修正：完整支援多桌取消釋放（支援 "1, 2" 逗號分隔）
-          const tablesToRelease = String(resData.tableNumber).split(',').map(t => t.trim()).filter(Boolean);
-          for (const tId of tablesToRelease) {
-            await db.collection('tables').doc(tId).update({ status: 'available', preservedFor: '' });
-          }
-        }
-        // Delete the reservation to invalidate the exclusive channel
-        await db.collection('reservations').doc(id).delete();
-        invalidateTablesCache();
-        invalidatePublicBootstrapCache();
-        res.json({ success: true, message: 'Reservation cancelled and deleted' });
-        return;
+    const id = sanitizeString(req.params.id, 64);
+    const body = req.body;
+    if (!id || !body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ error: '無效的預約更新請求' });
+    }
+
+    // Explicit field whitelist (blocks mass assignment of id/notifiedAt/etc.)
+    const updates: Record<string, any> = {};
+    if (body.customerName !== undefined) updates.customerName = sanitizeString(body.customerName, 50);
+    if (body.phone !== undefined) updates.phone = sanitizeString(body.phone, 30);
+    if (body.guestCount !== undefined) updates.guestCount = Number(body.guestCount);
+    if (body.tableNumber !== undefined) updates.tableNumber = sanitizeString(body.tableNumber, 100);
+    if (body.date !== undefined) updates.date = sanitizeString(body.date, 10);
+    if (body.time !== undefined) updates.time = sanitizeString(body.time, 10);
+    if (body.notes !== undefined) updates.notes = sanitizeString(body.notes, 300);
+    if (body.reservationNo !== undefined) updates.reservationNo = sanitizeString(body.reservationNo, 50);
+    if (body.seatedAt !== undefined) updates.seatedAt = body.seatedAt ? sanitizeString(body.seatedAt, 50) : null;
+    if (body.status !== undefined) {
+      const nextStatus = sanitizeString(body.status, 30);
+      if (!VALID_RESERVATION_STATUSES.has(nextStatus)) {
+        return res.status(400).json({ error: `無效的預約狀態: ${nextStatus}` });
       }
+      updates.status = nextStatus;
+    }
 
-      await db.collection('reservations').doc(id).update(updates);
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ error: '未提供有效的預約更新欄位' });
+    }
 
-      // Also sync table status if status changed
-      if (updates.status) {
-        const doc = await db.collection('reservations').doc(id).get();
-        const resData = doc.data();
-        if (resData && resData.tableNumber) {
-          const tablesToSync = String(resData.tableNumber).split(',').map(t => t.trim()).filter(Boolean);
-          for (const tId of tablesToSync) {
-            const tableRef = db.collection('tables').doc(tId);
-            if (updates.status === 'seated') {
-              await tableRef.update({ status: 'in_use', preservedFor: '' });
-            } else if (updates.status === 'pending') {
-              await tableRef.update({ status: 'preserved', preservedFor: `${resData.customerName} (${resData.time})` });
+    const todayDateStr = getTaiwanDateString();
+    const nowIso = new Date().toISOString();
+
+    try {
+      let wasCancelled = false;
+
+      await db.runTransaction(async (transaction) => {
+        const resRef = db.collection('reservations').doc(id);
+        const existingSnap = await transaction.get(resRef);
+        if (!existingSnap.exists) {
+          throw new Error('NOT_FOUND:找不到該預約紀錄');
+        }
+        const existing = existingSnap.data() as any;
+
+        if (updates.status === 'cancelled') {
+          const tablesToRelease = parseTableIds(existing.tableNumber);
+          const tableSnaps = await Promise.all(
+            tablesToRelease.map((tId) => transaction.get(db.collection('tables').doc(tId)))
+          );
+          for (const tSnap of tableSnaps) {
+            if (tSnap.exists) {
+              transaction.update(tSnap.ref, { status: 'available', preservedFor: '', preservedSource: null });
+            }
+          }
+          transaction.delete(resRef);
+          wasCancelled = true;
+          return;
+        }
+
+        const merged = { ...existing, ...updates };
+        const scheduleOrSeatsChanged =
+          updates.customerName !== undefined ||
+          updates.phone !== undefined ||
+          updates.guestCount !== undefined ||
+          updates.date !== undefined ||
+          updates.time !== undefined ||
+          updates.tableNumber !== undefined;
+
+        let allTables: any[] = [];
+        if (scheduleOrSeatsChanged) {
+          const recheck = validateReservationPayload(merged);
+          if (!recheck.isValid) {
+            throw new Error(`INVALID:${recheck.error || '無效的預約資料'}`);
+          }
+
+          const dateReservationsSnap = await transaction.get(
+            db.collection('reservations').where('date', '==', String(merged.date).trim())
+          );
+          const tablesSnap = await transaction.get(db.collection('tables'));
+          allTables = tablesSnap.docs.map((d) => ({ id: d.id, ...d.data() } as any));
+
+          const targetMins = parseTimeToMinutes(merged.time) ?? 0;
+          const overlapping = dateReservationsSnap.docs
+            .map((d) => ({ id: d.id, ...d.data() } as any))
+            .filter((r) => {
+              if (r.id === id) return false;
+              if (['cancelled', 'rejected', 'completed', 'checked_out'].includes(r.status)) return false;
+              const rMins = parseTimeToMinutes(r.time) ?? 0;
+              return Math.abs(rMins - targetMins) < 180;
+            });
+
+          const requestedTables = parseTableIds(merged.tableNumber);
+          const requestedTableObjs = allTables.filter((t) => requestedTables.includes(String(t.id).trim()));
+          const newGuestCount = parseInt(String(merged.guestCount), 10) || 1;
+
+          if (allTables.length > 0 && requestedTables.length > 0) {
+            const unavailableTableIds = new Set<string>();
+            for (const r of overlapping) {
+              parseTableIds(r.tableNumber).forEach((tId) => unavailableTableIds.add(tId));
+            }
+            const availableTables = allTables.filter((t) => !unavailableTableIds.has(String(t.id).trim()));
+
+            const hoardingValidation = validateReservationCapacityAndHoarding(
+              requestedTableObjs,
+              newGuestCount,
+              availableTables,
+              requestedTables
+            );
+            if (!hoardingValidation.isValid) {
+              throw new Error(`HOARDING:${hoardingValidation.error}`);
+            }
+
+            for (const r of overlapping) {
+              const rTables = parseTableIds(r.tableNumber);
+              const conflict = requestedTables.find((t) => rTables.includes(t));
+              if (conflict) {
+                throw new Error(`CONFLICT:預約時段衝突：【${conflict} 桌】在 ${merged.date} ${merged.time} 前後 3 小時內已有預約 (${r.time} ${r.customerName})`);
+              }
             }
           }
         }
-      }
+
+        // Collect all tables to read before writing
+        const oldTables = parseTableIds(existing.tableNumber);
+        const newTables = parseTableIds(merged.tableNumber);
+        const allAffectedTableIds = Array.from(new Set([...oldTables, ...newTables]));
+        const tableSnapMap = new Map<string, FirebaseFirestore.DocumentSnapshot>();
+        if (allAffectedTableIds.length > 0) {
+          const snaps = await Promise.all(
+            allAffectedTableIds.map((tId) => transaction.get(db.collection('tables').doc(tId)))
+          );
+          snaps.forEach((s) => tableSnapMap.set(s.id, s));
+        }
+
+        if (updates.status === 'seated' && !existing.seatedAt && !updates.seatedAt) {
+          updates.seatedAt = nowIso;
+        }
+
+        // WRITES AFTER ALL READS
+        transaction.update(resRef, updates);
+
+        // Release tables removed during table reassignment
+        const removedTables = oldTables.filter((tId) => !newTables.includes(tId));
+        for (const tId of removedTables) {
+          const tSnap = tableSnapMap.get(tId);
+          if (tSnap?.exists) {
+            transaction.update(tSnap.ref, { status: 'available', preservedFor: '', preservedSource: null });
+          }
+        }
+
+        const effectiveStatus = merged.status;
+        const isToday = String(merged.date || '').trim() === todayDateStr;
+        if (newTables.length > 0 && (updates.status || scheduleOrSeatsChanged)) {
+          for (const tId of newTables) {
+            const tSnap = tableSnapMap.get(tId);
+            if (!tSnap?.exists) continue;
+            if (effectiveStatus === 'seated') {
+              transaction.update(tSnap.ref, {
+                status: 'in_use',
+                preservedFor: '',
+                preservedSource: null,
+                cleaningStartedAt: null,
+              });
+            } else if (['pending', 'confirmed', 'upcoming'].includes(effectiveStatus) && isToday) {
+              transaction.update(tSnap.ref, {
+                status: 'preserved',
+                preservedFor: `${merged.customerName} (${merged.time})`,
+                preservedSource: 'reservation',
+              });
+            } else if (effectiveStatus === 'completed' || effectiveStatus === 'checked_out') {
+              transaction.update(tSnap.ref, {
+                status: 'available',
+                preservedFor: '',
+                preservedSource: null,
+              });
+            }
+          }
+        }
+      });
 
       invalidateTablesCache();
       invalidatePublicBootstrapCache();
-      res.json({ success: true });
-    } catch (error) {
+      return res.json(wasCancelled ? { success: true, message: 'Reservation cancelled and deleted' } : { success: true });
+    } catch (error: any) {
+      if (error instanceof Error && error.message.startsWith('NOT_FOUND:')) {
+        return res.status(404).json({ error: error.message.replace('NOT_FOUND:', '') });
+      }
+      if (error instanceof Error && error.message.startsWith('CONFLICT:')) {
+        return res.status(409).json({ error: error.message.replace('CONFLICT:', '') });
+      }
+      if (error instanceof Error && (error.message.startsWith('HOARDING:') || error.message.startsWith('INVALID:'))) {
+        return res.status(400).json({ error: error.message.replace(/^(HOARDING|INVALID):/, '') });
+      }
       console.error('Error updating reservation:', error);
       sendErrorResponse(res, error);
     }
   });
 
   del('/reservations/:id', requireStaffAuth, async (req, res) => {
-    const id = req.params.id as string;
+    const id = sanitizeString(req.params.id, 64);
+    if (!id) {
+      return res.status(400).json({ error: '無效的預約 ID' });
+    }
     try {
-      await db.collection('reservations').doc(id).delete();
+      await db.runTransaction(async (transaction) => {
+        const resRef = db.collection('reservations').doc(id);
+        const resSnap = await transaction.get(resRef);
+        const resData = resSnap.exists ? resSnap.data() : null;
+        const tablesToRelease = parseTableIds(resData?.tableNumber);
+        const tableSnaps = await Promise.all(
+          tablesToRelease.map((tId) => transaction.get(db.collection('tables').doc(tId)))
+        );
+
+        for (const tSnap of tableSnaps) {
+          if (tSnap.exists) {
+            transaction.update(tSnap.ref, { status: 'available', preservedFor: '', preservedSource: null });
+          }
+        }
+        if (resSnap.exists) {
+          transaction.delete(resRef);
+        }
+      });
       invalidateTablesCache();
       invalidatePublicBootstrapCache();
       res.json({ success: true });

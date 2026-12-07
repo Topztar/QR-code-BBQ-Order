@@ -4,8 +4,8 @@ import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
 import { processMenuItemSoldOut, evaluateStoreScheduleFromData, setCachedMenu, setCachedCategories, sanitizePublicImageUrl, createGetCachedSettings, setCachedSettings, setCachedServicePause } from '../helpers';
-import { getStoredActiveToken } from '../auth';
-import { invalidateTablesCache } from './tables';
+import { verifyStaffToken } from '../auth';
+import { invalidateTablesCache, maskPreservedForPublic } from './tables';
 
 // ============================================================
 // BOOTSTRAP 路由模組
@@ -111,19 +111,25 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
 
   get('/bootstrap', async (req, res) => {
     try {
-      const wantsFresh = Boolean(req.query.fresh);
+      const wantsFresh = Boolean(req?.query?.fresh);
+      const hasAuthHeader = Boolean(req?.headers?.authorization);
       res.setHeader('Vary', 'Authorization');
-      res.setHeader('Cache-Control', wantsFresh ? 'private, no-cache, no-store, must-revalidate' : 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+      res.setHeader(
+        'Cache-Control',
+        hasAuthHeader || wantsFresh
+          ? 'private, no-cache, no-store, must-revalidate'
+          : 'public, max-age=60, s-maxage=180, stale-while-revalidate=600'
+      );
       const nowMs = Date.now();
       const todayStr = getTaipeiTimeComponents(nowMs).dateStr;
-      
+
       let isStaffRequest = false;
-      const authHeader = req.headers.authorization;
+      const authHeader = req?.headers?.authorization;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const token = authHeader.split('Bearer ')[1]?.trim();
         if (token) {
-          const storedAuth = await getStoredActiveToken(db);
-          if (storedAuth && storedAuth.token === token && Date.now() <= storedAuth.expiresAt) {
+          const check = await verifyStaffToken(db, token);
+          if (check.valid) {
             isStaffRequest = true;
           }
         }
@@ -178,13 +184,13 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
       ] = await Promise.all([
         db.collection('categories').select('id', 'name', 'showOnCustomerPage', 'orderIndex').get(),
         db.collection('menu').select('id', 'category', 'name', 'price', 'image', 'thumbnailUrl', 'avifUrl', 'avifThumbnailUrl', 'description', 'available', 'isSetMeal', 'requiredSaucesOption', 'hasNoodlesOption', 'hasCoconutsMilkOption', 'containsBeef', 'containsPork', 'containsSeafood', 'isNotSpicy', 'customAddOns', 'recipe', 'orderIndex', 'isTakeoutAvailable', 'soldOutAt', 'soldOutType', 'soldOutDate', 'trackInventory', 'inventoryCount', 'stockStatus').get(),
-        db.collection('tables').select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'mergedWith').get(),
+        db.collection('tables').select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'preservedSource', 'mergedWith').get(),
         db.collection('settings').doc('system').get(),
         isStaffRequest 
           ? db.collection('ingredients').select('id', 'name', 'stock', 'minThreshold', 'unit').get()
           : Promise.resolve({ docs: [] }),
         isStaffRequest
-          ? db.collection('reservations').select('id', 'customerName', 'phone', 'notes', 'createdAt', 'guestCount', 'tableNumber', 'date', 'time', 'status', 'reservationNo').where('date', '>=', todayStr).limit(100).get()
+          ? db.collection('reservations').select('id', 'customerName', 'phone', 'notes', 'createdAt', 'seatedAt', 'guestCount', 'tableNumber', 'date', 'time', 'status', 'reservationNo').where('date', '>=', todayStr).limit(100).get()
           : Promise.resolve({ docs: [] })
       ]);
 
@@ -240,7 +246,7 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
         });
 
       const tables = tablesSnap.docs.map(doc => {
-        const tb = doc.data() as any;
+        const tb = { ...(doc.data() as any) };
         if (tb.status === 'cleaning') {
           let cleaningStartMs = tb.cleaningStartedAt ? new Date(tb.cleaningStartedAt).getTime() : 0;
           if (!cleaningStartMs || isNaN(cleaningStartMs)) {
@@ -250,6 +256,9 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
             tb.status = 'available';
             tb.cleaningStartedAt = null;
           }
+        }
+        if (!isStaffRequest && tb.preservedFor) {
+          tb.preservedFor = maskPreservedForPublic(tb.preservedFor);
         }
         return tb;
       });
@@ -293,7 +302,7 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
           rewards: sysData.liveMemberRewards || []
         },
         servicePaused: { servicePaused: sysData.liveServicePaused || false },
-        printerConfig: { ip: sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP },
+        ...(isStaffRequest ? { printerConfig: { ip: sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP } } : {}),
         ingredients: ingredientsSnap.docs.map(doc => doc.data()),
         reservations: reservationsSnap.docs.map(doc => doc.data()),
         version: sysData.liveSystemVersion || sysData.version || '1.0.1',
@@ -321,13 +330,11 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
 
       res.setHeader('ETag', etag);
       res.setHeader('Vary', 'Authorization');
-      
-      if (isStaffRequest) {
-        res.setHeader('Cache-Control', 'private, max-age=0, no-cache');
+
+      if (isStaffRequest || hasAuthHeader || wantsFresh) {
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
       } else {
-        const wantsFresh = Boolean(req.query.fresh);
-        res.setHeader('Vary', 'Authorization');
-        res.setHeader('Cache-Control', wantsFresh ? 'private, no-cache, no-store, must-revalidate' : 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+        res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
       }
 
       if (req.headers['if-none-match'] === etag) {

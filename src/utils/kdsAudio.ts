@@ -10,10 +10,13 @@
 
 import { Order, Language } from '../types';
 import { isAudioLeader } from './kdsAudioLeader';
+import { isTakeoutOrder } from './orderUtils';
+import { isTakeoutTable } from '@sabay/shared';
 export { isAudioLeader } from './kdsAudioLeader';
 
 let globalAudioCtx: AudioContext | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
+// eslint-disable-next-line unused-imports/no-unused-vars -- Retains strong reference to prevent Chromium V8 GC from silencing SpeechSynthesisUtterance mid-speech
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let utteranceHeartbeat: any = null;
 
@@ -428,16 +431,13 @@ export function formatOrderAnnouncementText(orders: Order[], lang: Language = 'z
 
   const orderDescriptions = orders.map(order => {
     const isGoogle = order.source === 'google_business';
-    const isTakeout = Boolean(
-      (order.tableNumber && (String(order.tableNumber || '').includes('外帶') || order.tableNumber.toLowerCase() === 'takeout')) ||
-      order.takeoutInfo
-    );
+    const isTakeout = isTakeoutOrder(order);
 
     if (isTakeout) {
       // Extract short takeout sequence or order ID number
       let shortNum = '';
-      if (order.tableNumber && String(order.tableNumber || '').includes('外帶')) {
-        shortNum = String(order.tableNumber).replace(/外帶|#|-/g, '').trim();
+      if (order.tableNumber && isTakeoutTable(order.tableNumber)) {
+        shortNum = String(order.tableNumber).replace(/外帶|take-?out|#|-/gi, '').trim();
       }
       if (!shortNum && order.id) {
         // Use last 3-4 digits of order ID

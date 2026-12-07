@@ -24,7 +24,9 @@ import {
 } from '../utils/reservationValidator';
 import { useCustomerCart } from '../hooks/useCustomerCart';
 import { safeStorage } from '../lib/safeStorage';
-import { evaluateStoreSchedule } from '@sabay/shared';
+import { apiFetch } from '../lib/api';
+import { evaluateStoreSchedule, isTakeoutTable, isValidTableFormat } from '@sabay/shared';
+import type { TakeoutCheckoutOverride } from './customer/CustomerModals';
 import { CustomerHeader } from './customer/CustomerHeader';
 import { CustomerCategoryTabs } from './customer/CustomerCategoryTabs';
 import { CustomerMenuGrid } from './customer/CustomerMenuGrid';
@@ -63,8 +65,9 @@ class ModalErrorBoundary extends React.Component<{ children: React.ReactNode, on
     return this.props.children; 
   }
 }
-import { getMappedTableId, isValidTableFormat } from '../utils/tableUtils';
-export { getMappedTableId };
+
+const normalizeCustomerPath = (pathname: string): string =>
+  pathname.replace(/\/+$/, '').toLowerCase() || '/';
 
 interface CustomerOrderViewProps {
   currentLang: Language;
@@ -87,10 +90,12 @@ interface CustomerOrderViewProps {
     customerName?: string;
     customerPhone?: string;
     pickupTime?: string;
+    pickupDate?: string;
     takeoutInfo?: {
       customerName?: string;
       phone?: string;
       pickupTime?: string;
+      pickupDate?: string;
     };
     source?: string;
     utm_medium?: string;
@@ -99,6 +104,7 @@ interface CustomerOrderViewProps {
 
   inventoryWarnings: any[];
   minSpend?: number;
+  userBalance?: number;
   isOpen?: boolean;
   isRestDay?: boolean;
   isReservableOnlyNow?: boolean;
@@ -138,6 +144,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
 
   inventoryWarnings,
   minSpend = 200,
+  userBalance = 0,
   isOpen = true,
   isRestDay: isRestDayProp,
   isReservableOnlyNow: isReservableOnlyNowProp,
@@ -168,27 +175,46 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const [selectedTable, setSelectedTable] = useState(() => {
     if (typeof window !== 'undefined') {
       const searchParams = new URLSearchParams(window.location.search);
-      const tableParam = searchParams.get('table');
+      const tableParam = searchParams.get('table') || searchParams.get('tableNumber');
       if (tableParam && isValidTableFormat(tableParam)) {
         return tableParam;
       }
-      const path = window.location.pathname.toLowerCase();
-      if (path === '/order' || searchParams.get('mode') === 'order' || searchParams.get('action') === 'order') {
+      const path = normalizeCustomerPath(window.location.pathname);
+      if (
+        isOrderRoute ||
+        path === '/order' ||
+        searchParams.get('mode') === 'order' ||
+        searchParams.get('action') === 'order'
+      ) {
         const nextNum = Math.floor(100 + Math.random() * 900);
         return `外帶 ${nextNum}`;
       }
     }
     return '5';
   });
+  const [isTableFixed, setIsTableFixed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return isOrderRoute;
+    const searchParams = new URLSearchParams(window.location.search);
+    const tableParam = searchParams.get('table') || searchParams.get('tableNumber');
+    const path = normalizeCustomerPath(window.location.pathname);
+    return Boolean(
+      (tableParam && isValidTableFormat(tableParam)) ||
+        isOrderRoute ||
+        path === '/order' ||
+        searchParams.get('mode') === 'order' ||
+        searchParams.get('action') === 'order'
+    );
+  });
   const [activeCustomerReservation, _setActiveCustomerReservation] = useState<Reservation | null>(null);
   const [urlReservationParams, setUrlReservationParams] = useState<any>(null);
+  const [validUrlReservationParams, setValidUrlReservationParams] = useState<any>(null);
+  const [urlReservationCheckDone, setUrlReservationCheckDone] = useState(false);
 
   // Parse URL query / table info
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const searchParams = new URLSearchParams(window.location.search);
-    const tableParam = searchParams.get('table');
-    const _reserveParam = searchParams.get('reservation');
+    const tableParam = searchParams.get('table') || searchParams.get('tableNumber');
     const reserveNoParam = searchParams.get('reservationNo') || searchParams.get('resNo');
     const resDateParam = searchParams.get('resDate') || searchParams.get('date');
     const resTimeParam = searchParams.get('resTime') || searchParams.get('time');
@@ -201,28 +227,76 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         resTime: resTimeParam,
         resName: resNameParam,
       });
+    } else {
+      setUrlReservationParams(null);
+      setValidUrlReservationParams(null);
+      setUrlReservationCheckDone(true);
     }
 
     if (tableParam && isValidTableFormat(tableParam)) {
       setSelectedTable(tableParam);
       setIsTableFixed(true);
     } else if (isOrderRoute) {
-      const nextNum = Math.floor(100 + Math.random() * 900);
-      setSelectedTable(`外帶 ${nextNum}`);
+      setSelectedTable((prev) =>
+        isTakeoutTable(prev) ? prev : `外帶 ${Math.floor(100 + Math.random() * 900)}`
+      );
       setIsTableFixed(true);
     }
   }, [isOrderRoute]);
 
+  // Verify URL ?reservationNo= against backend so forged/cancelled/completed links cannot bypass closed hours or servicePaused
+  useEffect(() => {
+    const reservationNo = urlReservationParams?.reservationNo;
+    if (!reservationNo) return;
+
+    let cancelled = false;
+    setUrlReservationCheckDone(false);
+
+    apiFetch(`/api/reservations/verify?no=${encodeURIComponent(reservationNo)}`, {
+      skipAuth: true,
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data && data.valid === true) {
+            setValidUrlReservationParams({
+              ...urlReservationParams,
+              resDate: data.reservationDate || urlReservationParams.resDate,
+              resTime: data.reservationTime || urlReservationParams.resTime,
+              tableNumber: data.tableNumber || urlReservationParams.tableNumber,
+            });
+            setUrlReservationCheckDone(true);
+            return;
+          }
+        }
+        setValidUrlReservationParams(null);
+        setUrlReservationCheckDone(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setValidUrlReservationParams(null);
+        setUrlReservationCheckDone(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [urlReservationParams]);
+
   const entrySourceInfo = useMemo(() => {
-    if (typeof window === 'undefined') return { source: 'direct', utm_medium: undefined };
+    if (typeof window === 'undefined') {
+      return { source: isOrderRoute ? 'google_business' : 'direct', utm_medium: undefined };
+    }
     const params = new URLSearchParams(window.location.search);
     const src = params.get('source');
     const utmMedium = params.get('utm_medium') || undefined;
+    const defaultSource = isOrderRoute ? 'google_business' : 'direct';
     return {
-      source: src === 'google_business' ? 'google_business' : (src || 'direct'),
-      utm_medium: utmMedium
+      source: src === 'google_business' ? 'google_business' : (src || defaultSource),
+      utm_medium: utmMedium,
     };
-  }, []);
+  }, [isOrderRoute]);
 
   useEffect(() => {
     if (autoOpenReservationModal) {
@@ -234,7 +308,6 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const [selectedDetailItem, setSelectedDetailItem] = useState<MenuItem | null>(null);
   const [guestCount, setGuestCount] = useState<number>(2);
   const [qrScannedInfo, setQrScannedInfo] = useState<string | null>(null);
-  const [isTableFixed, setIsTableFixed] = useState(false);
   const [activeLightboxImg, setActiveLightboxImg] = useState<string | null>(null);
 
   const [isMerchantMode, setIsMerchantMode] = useState(false);
@@ -286,6 +359,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const [showTakeoutFormModal, setShowTakeoutFormModal] = useState(false);
   const [takeoutCustomerName, setTakeoutCustomerName] = useState('');
   const [takeoutPhone, setTakeoutPhone] = useState('');
+  const [takeoutPickupDate, setTakeoutPickupDate] = useState('');
   const [takeoutPickupTime, setTakeoutPickupTime] = useState('');
   const [takeoutTimeError, setTakeoutTimeError] = useState<string | null>(null);
 
@@ -320,7 +394,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const isCurrentSlotReservableOnly =
     isReservableOnlyNowProp !== undefined ? isReservableOnlyNowProp : scheduleEvaluation.isReservableOnlyNow;
 
-  const isHasReservation = Boolean(activeCustomerReservation || urlReservationParams?.reservationNo);
+  const isHasReservation = Boolean(activeCustomerReservation || validUrlReservationParams?.reservationNo);
 
   const isStoreCurrentlyOpen = useMemo(() => {
     if (!isOpen) return false;
@@ -334,12 +408,12 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     }
   }, [isStaffAuthenticated, staffTestOrderingMode]);
 
-  const isTakeoutMode = String(selectedTable || '').includes('外帶') || selectedTable === 'takeout' || isOrderRoute;
+  const isTakeoutMode = isTakeoutTable(selectedTable) || isOrderRoute;
   const isStaffTestPreviewActive = Boolean(isStaffAuthenticated && staffTestOrderingMode);
   const effectiveIsStoreCurrentlyOpen =
     isStoreCurrentlyOpen ||
     isTakeoutMode ||
-    Boolean(urlReservationParams?.reservationNo) ||
+    Boolean(validUrlReservationParams?.reservationNo) ||
     isStaffTestPreviewActive;
 
   // Hook: useCustomerCart
@@ -484,6 +558,22 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     }, 4000);
   }, []);
 
+  // Surface terminal offline-queue order failures (e.g. 400/403) so customers are never silently dropped
+  useEffect(() => {
+    const handleOfflineOrderFailed = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      const errMsg =
+        detail?.error || '離線暫存的訂單未能成功送出，請重新確認餐點與取餐時段後再下單。';
+      setOrderSentSuccess(null);
+      setOrderError(errMsg);
+      showToast(errMsg, 'error');
+    };
+    window.addEventListener('sabay_offline_order_failed', handleOfflineOrderFailed);
+    return () => {
+      window.removeEventListener('sabay_offline_order_failed', handleOfflineOrderFailed);
+    };
+  }, [showToast]);
+
   // Back to top scroll listener
   useEffect(() => {
     const handleScroll = () => {
@@ -537,7 +627,10 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     }
   };
 
-  const handleCheckout = async (skipTakeoutCheck?: boolean) => {
+  const handleCheckout = async (
+    skipTakeoutCheck?: boolean,
+    takeoutOverride?: TakeoutCheckoutOverride
+  ) => {
     if (cart.length === 0) {
       showToast('購物車內尚無任何餐點！', 'error');
       return;
@@ -553,6 +646,15 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     setIsCheckoutSubmitting(true);
     setOrderError(null);
 
+    const effectiveTakeoutName = (takeoutOverride?.customerName ?? takeoutCustomerName).trim();
+    const effectiveTakeoutPhone = sanitizePhoneDigits(
+      takeoutOverride?.phone ?? takeoutPhone,
+      10
+    );
+    const effectivePickupDate = (takeoutOverride?.pickupDate ?? takeoutPickupDate).trim() || undefined;
+    const effectivePickupTime = (takeoutOverride?.pickupTime ?? takeoutPickupTime).trim() || undefined;
+    const shouldAttachTakeoutInfo = Boolean(isOrderRoute);
+
     try {
       const result = await onPlaceOrder({
         tableNumber: selectedTable,
@@ -560,19 +662,24 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         paymentMethod,
         guestCount,
         clientOrderId,
-        reservationNo: urlReservationParams?.reservationNo || undefined,
-        reservationDate: urlReservationParams?.resDate || undefined,
-        reservationTime: urlReservationParams?.resTime || undefined,
-        customerName: takeoutCustomerName || urlReservationParams?.resName || undefined,
-        customerPhone: takeoutPhone || undefined,
-        
+        reservationNo: validUrlReservationParams?.reservationNo || undefined,
+        reservationDate: validUrlReservationParams?.resDate || undefined,
+        reservationTime: validUrlReservationParams?.resTime || undefined,
+        customerName:
+          (shouldAttachTakeoutInfo ? effectiveTakeoutName : undefined) ||
+          validUrlReservationParams?.resName ||
+          undefined,
+        customerPhone: shouldAttachTakeoutInfo ? effectiveTakeoutPhone || undefined : undefined,
+        pickupTime: shouldAttachTakeoutInfo ? effectivePickupTime : undefined,
+        pickupDate: shouldAttachTakeoutInfo ? effectivePickupDate : undefined,
         source: entrySourceInfo.source,
         utm_medium: entrySourceInfo.utm_medium,
-        takeoutInfo: isTakeoutMode
+        takeoutInfo: shouldAttachTakeoutInfo
           ? {
-              customerName: takeoutCustomerName,
-              phone: takeoutPhone,
-              
+              customerName: effectiveTakeoutName,
+              phone: effectiveTakeoutPhone,
+              pickupTime: effectivePickupTime,
+              pickupDate: effectivePickupDate,
             }
           : undefined,
       });
@@ -776,11 +883,15 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           setTakeoutCustomerName={setTakeoutCustomerName}
           takeoutPhone={takeoutPhone}
           setTakeoutPhone={setTakeoutPhone}
+          takeoutPickupDate={takeoutPickupDate}
+          setTakeoutPickupDate={setTakeoutPickupDate}
           takeoutPickupTime={takeoutPickupTime}
           setTakeoutPickupTime={setTakeoutPickupTime}
           takeoutTimeError={takeoutTimeError}
           setTakeoutTimeError={setTakeoutTimeError}
           operatingHours={operatingHours}
+          restDays={restDays}
+          servicePaused={servicePaused}
           isCheckoutSubmitting={isCheckoutSubmitting}
           handleCheckout={handleCheckout}
           setIsCartOpen={setIsCartOpen}
@@ -848,8 +959,8 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         setSelectedTable={setSelectedTable}
         isTableFixed={isTableFixed}
         tables={tables}
-        validUrlReservationParams={urlReservationParams}
-        urlReservationParams={urlReservationParams}
+        validUrlReservationParams={validUrlReservationParams}
+        urlReservationParams={urlReservationCheckDone ? urlReservationParams : null}
         isOrderRoute={isOrderRoute}
         minSpend={minSpend}
         guestCount={guestCount}
@@ -874,6 +985,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         currentLang={currentLang}
         isSimplifiedMode={isSimplifiedMode}
         isMerchantMode={isMerchantMode}
+        isStaffAuthenticated={isStaffAuthenticated}
         setIsMerchantMode={setIsMerchantMode}
         setShowPasscodeModal={setShowPasscodeModal}
       />
@@ -1305,9 +1417,10 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           promoComboDiscount={promoComboDiscount}
           activeCombosAndDiscounts={activeCombosAndDiscounts}
           expressFee={expressFee}
+          userBalance={userBalance}
           cartTotal={cartTotal}
           servicePaused={servicePaused}
-          urlReservationParams={urlReservationParams}
+          urlReservationParams={validUrlReservationParams}
           isCheckoutSubmitting={isCheckoutSubmitting}
           handleCheckout={handleCheckout}
           selectedTable={selectedTable}

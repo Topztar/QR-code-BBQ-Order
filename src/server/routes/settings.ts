@@ -3,6 +3,15 @@ import { evaluateStoreSchedule } from '@sabay/shared';
 import { MenuItem, Category, TableConfig, Ingredient, Reservation, Order, OperatingHourSlot } from '../../types';
 import { toPublicMenuItem } from './menu';
 import { sendTestNotification as sendCloudTestNotification } from '../../../functions/src/services/notification';
+import { isLocalStaffRequest } from './staff';
+
+function maskPreservedForPublic(preservedFor: unknown): string {
+  if (typeof preservedFor !== 'string') return '';
+  const trimmed = preservedFor.trim();
+  if (!trimmed) return '';
+  const timeMatch = trimmed.match(/\((\d{1,2}:\d{2})\)/);
+  return timeMatch ? `已預約 (${timeMatch[1]})` : '已預約';
+}
 
 export interface SettingsRouteContext {
   getLiveMinSpendPerPerson: () => number;
@@ -60,8 +69,16 @@ export function registerSettingsRoutes(app: express.Express, ctx: SettingsRouteC
   app.get('/api/bootstrap', (req, res) => {
     ctx.checkAndRestoreSoldOutMenuItems();
     ctx.syncTableStatusesWithTodayReservations();
-    res.setHeader('Cache-Control', req.query.fresh ? 'private, no-cache, no-store, must-revalidate' : 'public, max-age=15, s-maxage=60, stale-while-revalidate=300');
-    
+    const isStaffRequest = isLocalStaffRequest(req);
+    const hasAuthHeader = Boolean(req?.headers?.authorization);
+    res.setHeader('Vary', 'Authorization');
+    res.setHeader(
+      'Cache-Control',
+      hasAuthHeader || req.query.fresh
+        ? 'private, no-cache, no-store, must-revalidate'
+        : 'public, max-age=15, s-maxage=60, stale-while-revalidate=300'
+    );
+
     const nowMs = Date.now();
     const schedule = evaluateStoreSchedule(
       {
@@ -72,11 +89,19 @@ export function registerSettingsRoutes(app: express.Express, ctx: SettingsRouteC
       nowMs
     );
     const memberCfg = ctx.getLiveMemberConfig();
+    const rawTables = ctx.getLiveTables();
+    const tablesForCaller = isStaffRequest
+      ? rawTables
+      : rawTables.map((tb) => ({
+          ...tb,
+          preservedFor: maskPreservedForPublic(tb.preservedFor),
+        }));
+
     res.json({
       isFirebaseSyncEnabled: ctx.isFirebaseSyncEnabled ? ctx.isFirebaseSyncEnabled() : true,
       menu: ctx.getLiveMenu().map(toPublicMenuItem),
       categories: ctx.getLiveCategories(),
-      tables: ctx.getLiveTables(),
+      tables: tablesForCaller,
       serverNowMs: nowMs,
       nextTransitionAtMs: schedule.nextTransitionAtMs,
       operatingHours: {
@@ -102,9 +127,9 @@ export function registerSettingsRoutes(app: express.Express, ctx: SettingsRouteC
         rewards: memberCfg.rewards
       },
       servicePaused: { servicePaused: ctx.getLiveServicePaused() },
-      printerConfig: { ip: ctx.getPrinterIp() },
-      ingredients: ctx.getLiveIngredients(),
-      reservations: ctx.getLiveReservations(),
+      ...(isStaffRequest ? { printerConfig: { ip: ctx.getPrinterIp() } } : {}),
+      ingredients: isStaffRequest ? ctx.getLiveIngredients() : [],
+      reservations: isStaffRequest ? ctx.getLiveReservations() : [],
       version: ctx.getLiveSystemVersion()
     });
   });

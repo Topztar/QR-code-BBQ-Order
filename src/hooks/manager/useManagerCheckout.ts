@@ -22,6 +22,7 @@ export interface CheckoutSuccessData {
 
 interface UseManagerCheckoutParams {
   menuItems: any[];
+  promoCombo?: any;
   staffPin?: string;
   onPayOrder?: (
     orderId: string,
@@ -45,6 +46,7 @@ interface UseManagerCheckoutParams {
 
 export function useManagerCheckout({
   menuItems,
+  promoCombo,
   staffPin,
   onPayOrder,
   onUpdateOrderItems,
@@ -52,6 +54,15 @@ export function useManagerCheckout({
   setConfirmActionModal,
   setShowBulkDeleteOrdersModal,
 }: UseManagerCheckoutParams) {
+  const computeEffectiveDiscount = (items: any[], fallbackDiscount: number = 0): number => {
+    if (!promoCombo) return fallbackDiscount;
+    const combos = Array.isArray(promoCombo)
+      ? promoCombo
+      : (Array.isArray(promoCombo?.combos)
+          ? promoCombo.combos
+          : [promoCombo]);
+    return orderCalculationService.calculatePromoComboDiscount(items, combos, menuItems);
+  };
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [cashReceivedInput, setCashReceivedInput] = useState<number>(0);
   const [isCheckoutSubmitting, setIsCheckoutSubmitting] = useState<boolean>(false);
@@ -156,11 +167,13 @@ export function useManagerCheckout({
       }).filter((it: any) => it.qty > 0);
     }
 
-    // Recompute total & diff
+    // Recompute total & diff (use isPaid: false so paid-order refund/addon edits recalc cleanly)
+    const recalculatedDiscount = computeEffectiveDiscount(updatedItems, selectedOrder.discount || 0);
     const pricing = orderCalculationService.calculateOrderPricing({
-      ...selectedOrder,
       items: updatedItems,
-      discount: selectedOrder.discount || 0
+      paymentMethod: selectedOrder.paymentMethod,
+      discount: recalculatedDiscount,
+      isPaid: false
     }, menuItems);
     const subtotal = pricing.subtotal;
     const serviceCharge = pricing.serviceCharge;
@@ -230,6 +243,7 @@ export function useManagerCheckout({
       ...selectedOrder,
       items: updatedItems,
       subtotal,
+      discount: pricing.discount,
       serviceCharge,
       total,
       refundLogs: logs
@@ -278,16 +292,19 @@ export function useManagerCheckout({
 
     await onUpdateOrderItems(selectedOrder.id, updatedItems);
 
+    const recalculatedDiscount = computeEffectiveDiscount(updatedItems, selectedOrder.discount || 0);
     const pricing = orderCalculationService.calculateOrderPricing({
-      ...selectedOrder,
       items: updatedItems,
-      discount: selectedOrder.discount || 0
+      paymentMethod: selectedOrder.paymentMethod,
+      discount: recalculatedDiscount,
+      isPaid: false
     }, menuItems);
 
     setSelectedOrder({
       ...selectedOrder,
       items: updatedItems,
       subtotal: pricing.subtotal,
+      discount: pricing.discount,
       serviceCharge: pricing.serviceCharge,
       total: pricing.total,
     });
@@ -324,16 +341,19 @@ export function useManagerCheckout({
 
     await onUpdateOrderItems(selectedOrder.id, updatedItems);
 
+    const recalculatedDiscount = computeEffectiveDiscount(updatedItems, selectedOrder.discount || 0);
     const pricing = orderCalculationService.calculateOrderPricing({
-      ...selectedOrder,
       items: updatedItems,
-      discount: selectedOrder.discount || 0
+      paymentMethod: selectedOrder.paymentMethod,
+      discount: recalculatedDiscount,
+      isPaid: false
     }, menuItems);
 
     setSelectedOrder({
       ...selectedOrder,
       items: updatedItems,
       subtotal: pricing.subtotal,
+      discount: pricing.discount,
       serviceCharge: pricing.serviceCharge,
       total: pricing.total,
     });
@@ -359,7 +379,7 @@ export function useManagerCheckout({
       }
 
       try {
-        const deductRes = await fetch(`/api/members/${encodeURIComponent(member.email)}/deduct`, {
+        const deductRes = await apiFetch(`/api/members/${encodeURIComponent(member.email)}/deduct`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ amount: selectedOrder.total, orderId: selectedOrder.id }),
@@ -433,7 +453,7 @@ export function useManagerCheckout({
       console.error('Failed to process checkout in database:', error);
       if (memberDeductedEmail && memberDeductedAmount > 0) {
         try {
-          const refundRes = await fetch(`/api/members/${encodeURIComponent(memberDeductedEmail)}/topup`, {
+          const refundRes = await apiFetch(`/api/members/${encodeURIComponent(memberDeductedEmail)}/topup`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ amount: memberDeductedAmount }),

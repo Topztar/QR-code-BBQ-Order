@@ -121,18 +121,53 @@ export function findOptimalTableCombination(
 
 /**
  * Backend Anti-Hoarding and Capacity Validation:
- * Validates sum(cap) >= guestCount and checks whether requested tables excessively hoard seating
+ * Validates sum(cap) >= guestCount, blocks missing/nonexistent ghost tables,
+ * and checks whether requested tables excessively hoard seating
  * (overflow > 3 while more compact available combinations exist).
  */
 export function validateReservationCapacityAndHoarding(
   requestedTableObjs: any[],
   guestCount: number,
-  availableTables?: any[]
+  availableTables?: any[],
+  requestedTableIds?: string[]
 ): { isValid: boolean; error?: string } {
-  const validRequested = (requestedTableObjs || []).filter((t) => getTableCapacity(t) > 0);
+  if (!Number.isFinite(guestCount) || guestCount <= 0) {
+    return {
+      isValid: false,
+      error: '預約人數必須為大於 0 的有效數字！(Invalid guestCount)',
+    };
+  }
+
+  const validRequested = (requestedTableObjs || []).filter((t) => t && getTableCapacity(t) > 0);
   const selectedTablesCapacity = validRequested.reduce((sum, t) => sum + getTableCapacity(t), 0);
 
-  if (selectedTablesCapacity > 0 && selectedTablesCapacity < guestCount) {
+  // Close ghost-table bypass: every explicitly requested table ID must resolve to a real table
+  if (Array.isArray(requestedTableIds)) {
+    const normalizedRequestedIds = requestedTableIds.map((id) => String(id).trim()).filter(Boolean);
+    if (normalizedRequestedIds.length === 0) {
+      return {
+        isValid: false,
+        error: '請指定有效的預約桌號！(Missing tableNumber)',
+      };
+    }
+    const matchedIds = new Set(validRequested.map((t) => String(t.id).trim()));
+    const unknownIds = normalizedRequestedIds.filter((id) => !matchedIds.has(id));
+    if (unknownIds.length > 0) {
+      return {
+        isValid: false,
+        error: `指定的預約桌號不存在或無法使用：【${unknownIds.join(', ')}】！(Invalid tableNumber)`,
+      };
+    }
+  }
+
+  if (validRequested.length === 0 || selectedTablesCapacity <= 0) {
+    return {
+      isValid: false,
+      error: '請指定有效的實體預約桌號，不可使用不存在或容量為 0 的桌位！(No valid tables selected)',
+    };
+  }
+
+  if (selectedTablesCapacity < guestCount) {
     return {
       isValid: false,
       error: `指定桌號加總人數上限 (${selectedTablesCapacity}人) 不足：不可低於用餐人數 (${guestCount}人)！`,
@@ -157,10 +192,40 @@ export function validateReservationCapacityAndHoarding(
   return { isValid: true };
 }
 
+/**
+ * Splits a single or comma-separated tableNumber (e.g. "4, 8") into trimmed non-empty table IDs.
+ */
+export function parseTableIds(tableNumber: string | number | null | undefined): string[] {
+  if (tableNumber === null || tableNumber === undefined) return [];
+  return String(tableNumber)
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
 export function isTakeoutTable(tableId: string | null | undefined): boolean {
   if (!tableId) return false;
   const cleanId = String(tableId).trim().toLowerCase();
-  return cleanId === 'takeout' || cleanId.includes('外帶');
+  return cleanId === 'takeout' || cleanId === 'take-out' || cleanId.includes('外帶');
+}
+
+/**
+ * Formats a raw tableNumber into a clean customer/staff display label.
+ * Maps raw 'takeout'/'take-out' to '外帶' while preserving numbered takeout IDs like '外帶 764'.
+ */
+export function formatTableDisplayLabel(tableNumber: string | number | null | undefined): string {
+  if (tableNumber === null || tableNumber === undefined) return '';
+  const trimmed = String(tableNumber).trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'takeout' || lower === 'take-out') {
+    return '外帶';
+  }
+  if (trimmed.includes('外帶')) {
+    const suffix = trimmed.replace(/外帶/g, '').trim();
+    return suffix ? `外帶 ${suffix}` : '外帶';
+  }
+  return trimmed;
 }
 
 export function isValidTableFormat(str: string | null): boolean {

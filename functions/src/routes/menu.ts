@@ -1,5 +1,4 @@
 import express from 'express';
-import sharp from 'sharp';
 import busboy from 'busboy';
 import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
@@ -28,7 +27,7 @@ export interface RouteContext {
 
 
 export function registerMenuRoutes(app: express.Application, ctx: RouteContext) {
-  const { db, storageBucket, requireStaffAuth, createRateLimiter, sendErrorResponse } = ctx;
+  const { db, storageBucket, requireStaffAuth, sendErrorResponse } = ctx;
 
   // 雙路徑路由包裝器
   const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
@@ -578,9 +577,6 @@ export function registerMenuRoutes(app: express.Application, ctx: RouteContext) 
       await db.collection('categories').doc(finalId).set(categoryData, { merge: true });
       invalidatePublicBootstrapCache();
       return res.json({ success: true, id: finalId, category: categoryData });
-      const docRef = { id: finalId };
-      invalidatePublicBootstrapCache();
-      res.json({ id: docRef.id });
     } catch (error) {
       console.error('Error creating category:', error);
       sendErrorResponse(res, error);
@@ -630,8 +626,6 @@ export function registerMenuRoutes(app: express.Application, ctx: RouteContext) 
       await db.collection('categories').doc(finalId).set(categoryData, { merge: true });
       invalidatePublicBootstrapCache();
       return res.json({ success: true, id: finalId, category: categoryData });
-      invalidatePublicBootstrapCache();
-      res.json({ success: true });
     } catch (error) {
       console.error('Error updating category:', error);
       sendErrorResponse(res, error);

@@ -52,6 +52,8 @@ export interface OrderNotificationData {
   status?: string;
   customerName?: string;
   customerPhone?: string;
+  pickupTime?: string;
+  pickupDate?: string;
   takeoutInfo?: any;
   source?: string;
   utm_medium?: string;
@@ -511,8 +513,16 @@ export function formatLineOrderMessage(order: OrderNotificationData): string {
     ? '🌐 渠道來源：Google 商家檔案 (Online Ordering)'
     : '📱 渠道來源：現場/官方掃碼';
 
-  const customerStr = order.customerName
-    ? `👤 顧客姓名：${order.customerName} (${order.customerPhone || '未留電話'})`
+  const resolvedCustomerName = order.customerName || order.takeoutInfo?.customerName || '';
+  const resolvedCustomerPhone = order.customerPhone || order.takeoutInfo?.phone || '';
+  const customerStr = resolvedCustomerName
+    ? `👤 顧客姓名：${resolvedCustomerName} (${resolvedCustomerPhone || '未留電話'})`
+    : '';
+
+  const resolvedPickupTime = order.takeoutInfo?.pickupTime || order.pickupTime || '';
+  const resolvedPickupDate = order.takeoutInfo?.pickupDate || order.pickupDate || '';
+  const pickupStr = resolvedPickupTime
+    ? `⏰ 預約取餐：${resolvedPickupDate ? `${resolvedPickupDate} ` : ''}${resolvedPickupTime}`
     : '';
 
   const itemsList = (order.items || [])
@@ -534,6 +544,7 @@ export function formatLineOrderMessage(order: OrderNotificationData): string {
     `💰 訂單金額：$${order.total} 元`,
     originStr,
     customerStr,
+    pickupStr,
     `🆔 訂單編號：${order.id}`,
     `⏱️ 下單時間：${createdTime}`,
     '📋 餐點明細：',

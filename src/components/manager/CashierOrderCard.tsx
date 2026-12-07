@@ -1,8 +1,9 @@
 import React from 'react';
 import { User, Phone, Clock } from 'lucide-react';
 import { Order, Language } from '../../types';
-import { orderCalculationService } from '@sabay/shared';
+import { orderCalculationService, formatTableDisplayLabel } from '@sabay/shared';
 import { getLocalizedText } from '../../utils/i18n';
+import { isTakeoutOrder } from '../../utils/orderUtils';
 
 export interface CashierOrderCardProps {
   order: Order;
@@ -32,7 +33,7 @@ export const CashierOrderCard: React.FC<CashierOrderCardProps> = React.memo(({
   onOpenTakeoutDetail,
 }) => {
   const isCompletedInKitchen = order.status === 'completed';
-  const isDineIn = !(order.tableNumber && String(order.tableNumber || '').includes('外帶'));
+  const isDineIn = !isTakeoutOrder(order);
   const orderGuests = order.guestCount || 1;
   const orderCalculated = orderCalculationService.calculateOrderPricing(order, menuItems);
   const orderDisplayTotal = orderCalculated.total;
@@ -79,11 +80,11 @@ export const CashierOrderCard: React.FC<CashierOrderCardProps> = React.memo(({
                 #{order.id}
               </span>
               <span className={`text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.2 rounded font-mono ${
-                (order.tableNumber && String(order.tableNumber || '').includes('外帶'))
+                !isDineIn
                   ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
                   : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
               }`}>
-                {(order.tableNumber && String(order.tableNumber || '').includes('外帶')) ? '🛍️ 外帶' : `🪑 客出席`}
+                {!isDineIn ? '🛍️ 外帶' : `🪑 客出席`}
               </span>
               {order.source === 'google_business' && (
                 <span className="text-[10px] font-bold px-1.5 py-0.2 rounded font-mono bg-sky-500/10 text-sky-400 border border-sky-500/30">
@@ -92,7 +93,11 @@ export const CashierOrderCard: React.FC<CashierOrderCardProps> = React.memo(({
               )}
             </div>
             <h6 className="font-bold text-sm text-white/95 mt-1 flex items-center flex-wrap gap-1">
-              <span>桌次: {order.tableNumber || 'N/A'} 桌 {isDineIn && <span className="text-zinc-400 font-normal text-xs">({orderGuests} 人)</span>}</span>
+              <span>
+                {!isDineIn
+                  ? formatTableDisplayLabel(order.tableNumber)
+                  : <>桌次: {order.tableNumber || 'N/A'} 桌 <span className="text-zinc-400 font-normal text-xs">({orderGuests} 人)</span></>}
+              </span>
               {isDineIn && sameTableUnpaidCount > 1 && (
                 <span className="text-[9px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded font-bold">
                   同桌共 {sameTableUnpaidCount} 單
@@ -166,7 +171,12 @@ export const CashierOrderCard: React.FC<CashierOrderCardProps> = React.memo(({
                 <span>預訂取餐:</span>
               </span>
               <span className="font-mono font-black text-[#E5B453] bg-[#E5B453]/10 px-1 py-0.2 rounded border border-[#E5B453]/20">
-                {order.pickupTime || '即刻自取'}
+                {(() => {
+                  const pDate = order.takeoutInfo?.pickupDate || order.pickupDate;
+                  const pTime = order.takeoutInfo?.pickupTime || order.pickupTime;
+                  if (pDate && pTime) return `${pDate} ${pTime}`;
+                  return pTime || '即刻自取';
+                })()}
               </span>
             </div>
           </div>

@@ -1,6 +1,10 @@
 import React from 'react';
 import { TableConfig, Order, Language, Reservation } from '../../types';
-import { formatOperatingHourSlotLabel } from '@sabay/shared';
+import {
+  formatOperatingHourSlotLabel,
+  isTakeoutTable,
+  formatTableDisplayLabel,
+} from '@sabay/shared';
 import { TRANSLATIONS } from '../../data';
 import { getMappedTableId } from '../../utils/tableUtils';
 import {
@@ -93,6 +97,10 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
   activeCustomerReservation,
   setShowReservationModal,
 }) => {
+  const isSelectedTableTakeout = isTakeoutTable(selectedTable);
+  const formattedTableLabel = formatTableDisplayLabel(selectedTable);
+  const takeoutBadgeSuffix = formattedTableLabel.replace(/^外帶\s*/, '').trim();
+
   return (
     <>
       {/* Real-Time Toast Notification Corner */}
@@ -237,7 +245,17 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
                 : '● 非營業時段 - 線上預訂自取開放中 (Off-Hours Takeout Order)'}
             </h5>
             <p className="text-[11px] sm:text-xs text-blue-300/80 leading-relaxed">
-              您目前處於線上外帶自取通道，可自由將餐點加入購物車並結帳。送單時請務必選擇<strong>餐廳營業時段內</strong>的預計取餐時間，廚房將準時為您現點現做！
+              {isOrderRoute ? (
+                <>
+                  您目前處於線上外帶自取通道，可自由將餐點加入購物車並結帳。送單時請務必選擇
+                  <strong>餐廳營業時段內</strong>
+                  的預計取餐日期與時間，廚房將準時為您現點現做！
+                </>
+              ) : (
+                <>
+                  您目前處於現場外帶自取通道，可自由將餐點加入購物車並直接送出訂單，免填額外表單以加速現場點餐流程。
+                </>
+              )}
               {operatingHours && operatingHours.length > 0 && (
                 <span className="block mt-1 text-cyan-300 font-mono font-bold text-[10px] sm:text-[11px]">
                   ⏰ 可供取餐之營業時段 Operating Hours:{' '}
@@ -353,14 +371,20 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
       <div className="bg-thai-charcoal border border-thai-gold/20 text-white rounded-3xl p-3 sm:p-4 flex flex-row items-center justify-between gap-2.5 sm:gap-4 shadow-xl select-none">
         <div className="flex items-center space-x-2.5 sm:space-x-3.5 flex-1 min-w-0">
           <div className="w-10 h-10 sm:w-12 sm:h-12 bg-thai-gold/10 border border-thai-gold rounded-2xl flex flex-col items-center justify-center animate-pulse text-center shrink-0">
-            {String(selectedTable || '').includes('外帶') ? (
+            {isSelectedTableTakeout ? (
               <div className="flex flex-col items-center justify-center leading-none text-center">
-                <span className="text-[9px] sm:text-[11px] font-bold text-thai-gold font-sans leading-tight">
+                <span
+                  className={`${
+                    takeoutBadgeSuffix ? 'text-[9px] sm:text-[11px]' : 'text-xs sm:text-sm'
+                  } font-bold text-thai-gold font-sans leading-tight`}
+                >
                   外帶
                 </span>
-                <span className="text-xs sm:text-xs font-extrabold font-mono text-thai-gold mt-0.5 leading-tight">
-                  {selectedTable.replace('外帶', '').trim()}
-                </span>
+                {takeoutBadgeSuffix && (
+                  <span className="text-xs sm:text-xs font-extrabold font-mono text-thai-gold mt-0.5 leading-tight">
+                    {takeoutBadgeSuffix}
+                  </span>
+                )}
               </div>
             ) : (
               <>
@@ -398,11 +422,11 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
               <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#00C300] animate-pulse"></span>
               <span className="flex flex-col items-end leading-none">
                 <span className="text-xs sm:text-sm font-black">
-                  {String(selectedTable || '').includes('外帶') ? selectedTable : `${selectedTable} 桌`}
+                  {isSelectedTableTakeout ? formattedTableLabel : `${selectedTable} 桌`}
                 </span>
                 {tables &&
                   !tables.some((t) => t.id === selectedTable) &&
-                  !String(selectedTable || '').includes('外帶') && (
+                  !isSelectedTableTakeout && (
                     <span className="text-[9px] text-slate-300 font-normal mt-0.5">
                       對應 {getMappedTableId(selectedTable, tables)} 桌
                     </span>
@@ -427,8 +451,8 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
                 ))}
                 {!tables.some((t) => t.id === selectedTable) && (
                   <option value={selectedTable}>
-                    {String(selectedTable || '').includes('外帶')
-                      ? `${selectedTable} (Takeout)`
+                    {isSelectedTableTakeout
+                      ? `${formattedTableLabel} (Takeout)`
                       : `${selectedTable} 號 (Custom)`}
                   </option>
                 )}
@@ -482,11 +506,7 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
       )}
 
       {/* Google Place Actions Online Ordering Banner */}
-      {(isOrderRoute ||
-        (typeof window !== 'undefined' &&
-          (window.location.pathname.includes('/order') ||
-            window.location.search.includes('order')))) &&
-        !validUrlReservationParams?.reservationNo && (
+      {isOrderRoute && !validUrlReservationParams?.reservationNo && (
           <div className="bg-gradient-to-r from-cyan-950/80 via-zinc-900 to-blue-950/80 border border-cyan-500/40 rounded-2xl p-3.5 sm:p-4 text-left space-y-1.5 shadow-xl animate-fade-in my-3">
             <div className="flex items-center justify-between gap-2">
               <span className="font-extrabold text-cyan-400 text-xs sm:text-sm flex items-center gap-1.5 font-display">
@@ -546,7 +566,7 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
         );
       })()}
 
-      {!String(selectedTable || '').includes('外帶') && (
+      {!isSelectedTableTakeout && (
         <div className="bg-thai-charcoal border border-white/5 text-white rounded-3xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg select-none">
           <div className="flex items-center space-x-3 text-left">
             <div className="w-10 h-10 bg-thai-gold/10 border border-thai-gold/30 rounded-2xl flex items-center justify-center text-[#E5B453]">
@@ -592,6 +612,7 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
       <QRScannerSimulator
         isTableFixed={isTableFixed}
         isOrderRoute={isOrderRoute}
+        isStaffAuthenticated={isStaffAuthenticated}
         tables={tables}
         handleSimulateScan={handleSimulateScan}
       />

@@ -9,10 +9,12 @@ import {
   computeOrderCheckoutUpdates,
   computeOrderItemCompletionUpdates,
   isTakeoutTable,
+  parseTableIds,
+  normalizePromoCombos,
+  getTaipeiTimeComponents,
   type OrderStatus,
 } from '@sabay/shared';
 import { invalidatePublicBootstrapCache } from '../bootstrap';
-import { invalidateTablesCache } from '../tables';
 import { resolveOrderDocInTransaction } from './orders.repository';
 
 export { computeDishDeductions };
@@ -124,12 +126,7 @@ export async function submitOrderTransaction(
       const menuRefs = menuItemIds.map((id) => db.collection('menu').doc(id));
       const menuSnaps = await readDocsInTransaction(t, menuRefs);
 
-      const todayStr = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Taipei',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date());
+      const todayStr = getTaipeiTimeComponents().dateStr;
 
       const soldOutItems: string[] = [];
       for (const snap of menuSnaps) {
@@ -166,7 +163,7 @@ export async function submitOrderTransaction(
       };
     });
 
-    const combos = sysData?.livePromoCombos || sysData?.livePromoCombo?.combos || [];
+    const combos = normalizePromoCombos(sysData);
     const verifiedPromoDiscount = orderCalculationService.calculatePromoComboDiscount(
       verifiedItems,
       combos,
@@ -219,6 +216,7 @@ export async function submitOrderTransaction(
       kdsCompleted: false,
       paymentStatus: 'unpaid',
       isPaid: false,
+      isDeleted: false,
       createdAt: new Date().toISOString(),
     };
 
@@ -285,7 +283,7 @@ export async function submitOrderTransaction(
   });
 
   if (tableMutated) {
-    invalidateTablesCache();
+    invalidatePublicBootstrapCache();
   }
 
   return result;
@@ -356,7 +354,8 @@ export async function updateOrderStatusTransaction(
 export async function updateOrderItemsTransaction(
   db: Firestore,
   id: string,
-  input: { items: any[]; refundLogs?: any[]; expectedVersion?: number }
+  input: { items: any[]; refundLogs?: any[]; expectedVersion?: number },
+  sysData?: any
 ): Promise<Record<string, any>> {
   const { items, refundLogs, expectedVersion } = input;
   const orderRef = db.collection('orders').doc(id);
@@ -399,10 +398,19 @@ export async function updateOrderItemsTransaction(
       };
     });
 
+    const combos = sysData ? normalizePromoCombos(sysData) : null;
+
+    const resolvedDiscount =
+      combos !== null
+        ? orderCalculationService.calculatePromoComboDiscount(verifiedItems, combos, menuItemsList)
+        : (orderData.discount || 0);
+
     const pricing = orderCalculationService.calculateOrderPricing(
       {
-        ...orderData,
         items: verifiedItems,
+        paymentMethod: orderData.paymentMethod,
+        discount: resolvedDiscount,
+        isPaid: false,
       },
       menuItemsList
     );
@@ -448,9 +456,11 @@ export async function checkoutOrderTransaction(
   const { paymentMethod, cashTendered, changeAmount, checkoutRecord } = sanitizedCheckout;
   let resolvedStatus: OrderStatus = 'paid';
   let tableReleased = false;
+  let reservationsMutated = false;
 
   await db.runTransaction(async (t) => {
     tableReleased = false;
+    reservationsMutated = false;
     // 1. ALL READS FIRST (Firestore Transaction Invariant)
     const orderRef = db.collection('orders').doc(id);
     const orderDoc = await t.get(orderRef);
@@ -458,6 +468,7 @@ export async function checkoutOrderTransaction(
 
     const orderData = orderDoc.data();
     const nowIso = new Date().toISOString();
+    const todayStr = getTaipeiTimeComponents().dateStr;
     const { resolvedStatus: nextStatus, updates: orderUpdates } = computeOrderCheckoutUpdates(
       orderData as any,
       { paymentMethod, cashTendered, changeAmount, isPaid: true },
@@ -471,6 +482,8 @@ export async function checkoutOrderTransaction(
 
     let tableRef: DocumentReference | null = null;
     let shouldReleaseTable = false;
+    let releasedTblId = '';
+    const reservationsToComplete = new Map<string, DocumentReference>();
 
     if (
       orderData?.tableNumber &&
@@ -487,9 +500,50 @@ export async function checkoutOrderTransaction(
             .where('isPaid', '==', false);
           const unpaidSnap = await t.get(unpaidQuery);
           const otherUnpaid = unpaidSnap.docs.filter(
-            (d) => d.id !== id && d.data()?.status !== 'cancelled'
+            (d) => d.id !== id && d.data()?.status !== 'cancelled' && !d.data()?.isDeleted
           );
           shouldReleaseTable = otherUnpaid.length === 0;
+          if (shouldReleaseTable) {
+            releasedTblId = tblId;
+          }
+        }
+      }
+    }
+
+    // Check today's seated reservations covering the released table (supports multi-table "4, 8")
+    if (shouldReleaseTable && releasedTblId) {
+      const todayResSnap = await t.get(
+        db.collection('reservations').where('date', '==', todayStr)
+      );
+      const matchingSeated = todayResSnap.docs.filter((d) => {
+        const rd = d.data();
+        if (!rd) return false;
+        const matchesTable = parseTableIds(rd.tableNumber).includes(releasedTblId);
+        const matchesResNo = Boolean(
+          orderData?.reservationNo &&
+          (d.id === orderData.reservationNo || rd.reservationNo === orderData.reservationNo)
+        );
+        return rd.status === 'seated' && (matchesTable || matchesResNo);
+      });
+
+      for (const resDoc of matchingSeated) {
+        const resTables = parseTableIds(resDoc.data()?.tableNumber);
+        const otherResTables = resTables.filter((tid) => tid !== releasedTblId);
+        let allResTablesSettled = true;
+        for (const siblingTbl of otherResTables) {
+          const siblingSnap = await t.get(
+            db.collection('orders').where('tableNumber', '==', siblingTbl).where('isPaid', '==', false)
+          );
+          const siblingUnpaid = siblingSnap.docs.filter(
+            (d) => d.id !== id && d.data()?.status !== 'cancelled' && !d.data()?.isDeleted
+          );
+          if (siblingUnpaid.length > 0) {
+            allResTablesSettled = false;
+            break;
+          }
+        }
+        if (allResTablesSettled) {
+          reservationsToComplete.set(resDoc.id, db.collection('reservations').doc(resDoc.id));
         }
       }
     }
@@ -501,9 +555,15 @@ export async function checkoutOrderTransaction(
       t.update(tableRef, {
         status: 'cleaning',
         preservedFor: '',
+        preservedSource: null,
         cleaningStartedAt: nowIso,
       });
       tableReleased = true;
+    }
+
+    for (const resRef of reservationsToComplete.values()) {
+      t.update(resRef, { status: 'completed', completedAt: nowIso });
+      reservationsMutated = true;
     }
 
     if (checkoutRecord && typeof checkoutRecord === 'object') {
@@ -518,8 +578,8 @@ export async function checkoutOrderTransaction(
     }
   });
 
-  if (tableReleased) {
-    invalidateTablesCache();
+  if (tableReleased || reservationsMutated) {
+    invalidatePublicBootstrapCache();
   }
 
   return { resolvedStatus };
@@ -539,14 +599,17 @@ export async function bulkCheckoutTransaction(
   const { paymentMethod, cashTendered, changeAmount, checkoutRecord } = sanitizedCheckout;
   const resolvedOrderStatuses: Record<string, string> = {};
   let tablesMutated = false;
+  let reservationsMutated = false;
 
   await db.runTransaction(async (transaction) => {
     tablesMutated = false;
+    reservationsMutated = false;
+    const todayStr = getTaipeiTimeComponents().dateStr;
     const tableSet = new Set<string>();
     if (Array.isArray(tableNumbers)) {
       tableNumbers.forEach((t) => {
         if (t && !isTakeoutTable(String(t))) {
-          tableSet.add(String(t).trim());
+          parseTableIds(String(t)).forEach((tid) => tableSet.add(tid));
         }
       });
     }
@@ -555,33 +618,19 @@ export async function bulkCheckoutTransaction(
     const orderRefs = orderIds.map((id) => db.collection('orders').doc(id));
     const orderDocs = await readDocsInTransaction(transaction, orderRefs);
 
-    const reservationDocsToDelete: DocumentReference[] = [];
+    const reservationsToComplete = new Map<string, DocumentReference>();
     const tablesToClear: DocumentReference[] = [];
+    const clearedTableIds = new Set<string>();
+    const matchedResNos = new Set<string>();
 
     for (const orderDoc of orderDocs) {
       if (!orderDoc.exists) continue;
       const orderData = orderDoc.data();
       if (orderData?.tableNumber && !isTakeoutTable(String(orderData.tableNumber))) {
-        tableSet.add(String(orderData.tableNumber).trim());
+        parseTableIds(String(orderData.tableNumber)).forEach((tid) => tableSet.add(tid));
       }
-    }
-
-    for (const orderDoc of orderDocs) {
-      if (!orderDoc.exists) continue;
-      const orderData = orderDoc.data();
       if (orderData?.reservationNo) {
-        const resQuery = await transaction.get(
-          db.collection('reservations').where('reservationNo', '==', orderData.reservationNo)
-        );
-        if (!resQuery.empty) {
-          for (const doc of resQuery.docs) {
-            reservationDocsToDelete.push(db.collection('reservations').doc(doc.id));
-          }
-        } else {
-          const resRef = db.collection('reservations').doc(orderData.reservationNo);
-          const resDoc = await transaction.get(resRef);
-          if (resDoc.exists) reservationDocsToDelete.push(resRef);
-        }
+        matchedResNos.add(String(orderData.reservationNo).trim());
       }
     }
 
@@ -591,13 +640,74 @@ export async function bulkCheckoutTransaction(
         db.collection('orders').where('tableNumber', '==', tblId).where('isPaid', '==', false)
       );
       const otherUnpaid = unpaidSnap.docs.filter(
-        (doc) => !orderIds.includes(doc.id) && doc.data()?.status !== 'cancelled'
+        (doc) => !orderIds.includes(doc.id) && doc.data()?.status !== 'cancelled' && !doc.data()?.isDeleted
       );
       if (otherUnpaid.length === 0) {
         const tblRef = db.collection('tables').doc(tblId);
         const tblSnap = await transaction.get(tblRef);
         if (tblSnap.exists) {
           tablesToClear.push(tblRef);
+          clearedTableIds.add(tblId);
+        }
+      }
+    }
+
+    // Complete matching seated reservations for today (by reservationNo or multi-table parseTableIds)
+    if (clearedTableIds.size > 0 || matchedResNos.size > 0) {
+      const todayResSnap = await transaction.get(
+        db.collection('reservations').where('date', '==', todayStr)
+      );
+      const candidateResDocs = todayResSnap.docs.filter((d) => {
+        const rd = d.data();
+        if (!rd) return false;
+        const isActiveStatus = ['seated', 'pending', 'confirmed', 'upcoming'].includes(String(rd.status || ''));
+        if (!isActiveStatus) return false;
+        const matchesResNo =
+          matchedResNos.has(d.id) || (rd.reservationNo && matchedResNos.has(String(rd.reservationNo).trim()));
+        const matchesClearedTable =
+          rd.status === 'seated' &&
+          parseTableIds(rd.tableNumber).some((tid) => clearedTableIds.has(tid));
+        return matchesResNo || matchesClearedTable;
+      });
+
+      for (const resDoc of candidateResDocs) {
+        const resTables = parseTableIds(resDoc.data()?.tableNumber);
+        const uncheckedSiblings = resTables.filter((tid) => !clearedTableIds.has(tid));
+        let allResTablesSettled = true;
+        for (const siblingTbl of uncheckedSiblings) {
+          const siblingSnap = await transaction.get(
+            db.collection('orders').where('tableNumber', '==', siblingTbl).where('isPaid', '==', false)
+          );
+          const siblingUnpaid = siblingSnap.docs.filter(
+            (d) => !orderIds.includes(d.id) && d.data()?.status !== 'cancelled' && !d.data()?.isDeleted
+          );
+          if (siblingUnpaid.length > 0) {
+            allResTablesSettled = false;
+            break;
+          }
+        }
+        if (allResTablesSettled) {
+          reservationsToComplete.set(resDoc.id, db.collection('reservations').doc(resDoc.id));
+        }
+      }
+    }
+
+    // Also handle any non-today reservation explicitly linked by reservationNo
+    for (const resNo of matchedResNos) {
+      const resQuery = await transaction.get(
+        db.collection('reservations').where('reservationNo', '==', resNo)
+      );
+      if (!resQuery.empty) {
+        for (const doc of resQuery.docs) {
+          if (!reservationsToComplete.has(doc.id)) {
+            reservationsToComplete.set(doc.id, db.collection('reservations').doc(doc.id));
+          }
+        }
+      } else {
+        const resRef = db.collection('reservations').doc(resNo);
+        const resDoc = await transaction.get(resRef);
+        if (resDoc.exists && !reservationsToComplete.has(resDoc.id)) {
+          reservationsToComplete.set(resDoc.id, resRef);
         }
       }
     }
@@ -622,14 +732,16 @@ export async function bulkCheckoutTransaction(
       transaction.update(orderDoc.ref, updates);
     }
 
-    for (const resRef of reservationDocsToDelete) {
-      transaction.delete(resRef);
+    for (const resRef of reservationsToComplete.values()) {
+      transaction.update(resRef, { status: 'completed', completedAt: nowIso });
+      reservationsMutated = true;
     }
 
     for (const tableRef of tablesToClear) {
       transaction.update(tableRef, {
         status: 'cleaning',
         preservedFor: '',
+        preservedSource: null,
         mergedWith: '',
         cleaningStartedAt: nowIso,
       });
@@ -649,8 +761,8 @@ export async function bulkCheckoutTransaction(
     }
   });
 
-  if (tablesMutated) {
-    invalidateTablesCache();
+  if (tablesMutated || reservationsMutated) {
+    invalidatePublicBootstrapCache();
   }
 
   return { resolvedOrderStatuses };

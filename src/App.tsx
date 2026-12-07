@@ -1,7 +1,7 @@
 import { useState, useEffect, lazy, Suspense, useMemo, useCallback, startTransition } from 'react';
 import { Language } from './types';
 import { clearOfflineQueue, resumeOfflineQueue } from './lib/offlineQueue';
-import { safeStorage } from './lib/safeStorage';
+import { safeStorage, safeSessionStorage } from './lib/safeStorage';
 import { TRANSLATIONS } from './data';
 import { LanguageSelector } from './components/LanguageSelector';
 import { sessionAuth } from './lib/sessionAuth';
@@ -76,7 +76,7 @@ function AppContent({
       const urlSubTab = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
       const validSubTabs = ['stats', 'orders', 'inventory', 'menu', 'members', 'cashier', 'printer', 'options', 'notifications', 'eod', 'terminal'];
       if (urlSubTab && validSubTabs.includes(urlSubTab)) return urlSubTab as any;
-      const stored = safeStorage.getItem('sabay-staff-subtab');
+      const stored = safeSessionStorage.getItem('sabay-staff-subtab') || safeStorage.getItem('sabay-staff-subtab');
       if (stored && validSubTabs.includes(stored)) return stored as any;
     } catch { /* ignore */ }
     return undefined;
@@ -117,13 +117,15 @@ function AppContent({
       setAdminSubTab(subTab);
     });
     if (targetTab !== 'customer') {
-      safeStorage.setItem('sabay-staff-active-tab', targetTab);
+      safeSessionStorage.setItem('sabay-staff-active-tab', targetTab);
       if (subTab) {
-        safeStorage.setItem('sabay-staff-subtab', subTab);
+        safeSessionStorage.setItem('sabay-staff-subtab', subTab);
       } else {
-        safeStorage.removeItem('sabay-staff-subtab');
+        safeSessionStorage.removeItem('sabay-staff-subtab');
       }
     } else {
+      safeSessionStorage.removeItem('sabay-staff-active-tab');
+      safeSessionStorage.removeItem('sabay-staff-subtab');
       safeStorage.removeItem('sabay-staff-active-tab');
       safeStorage.removeItem('sabay-staff-subtab');
     }
@@ -179,7 +181,7 @@ function AppContent({
 
   const isReserveRoute = useMemo(() => {
     if (typeof window === 'undefined') return false;
-    const path = window.location.pathname.toLowerCase();
+    const path = normalizePathname(window.location.pathname);
     const search = new URLSearchParams(window.location.search);
     return (
       path === '/reserve' ||
@@ -193,7 +195,7 @@ function AppContent({
 
   const isOrderRoute = useMemo(() => {
     if (typeof window === 'undefined') return false;
-    const path = window.location.pathname.toLowerCase();
+    const path = normalizePathname(window.location.pathname);
     const search = new URLSearchParams(window.location.search);
     return (
       path === '/order' ||
@@ -270,30 +272,9 @@ function AppContent({
     analytics,
     loading,
     systemVersion,
-    fetchData,
-    handleAddMenuItem,
-    handleEditMenuItem,
-    handleDeleteMenuItem,
     handleToggleMenuItemAvailability,
-    handleReorderMenuItems,
-    handleAddCategory,
-    handleEditCategory,
-    handleDeleteCategory,
-    handleReorderCategories,
-    handleAddTable,
-    handleEditTable,
-    handleDeleteTable,
-    handleUpdateTableStatus,
     handleAddReservation,
-    handleUpdateReservation,
-    handleDeleteReservation,
-    handleRestock,
-    handleAddIngredient,
     handleAdjustIngredientStock,
-    handleToggleServicePause,
-    handleSavePromoComboConfig,
-    handleUpdateMinSpend,
-    handleUpdateOperatingHours,
   } = useRestaurantData();
 
   const {
@@ -783,8 +764,8 @@ function AppContent({
             onClick={() => {
               navigateTo('/admin?tab=stats');
               setAdminSubTab('stats');
-              safeStorage.setItem('sabay-staff-active-tab', 'admin');
-              safeStorage.setItem('sabay-staff-subtab', 'stats');
+              safeSessionStorage.setItem('sabay-staff-active-tab', 'admin');
+              safeSessionStorage.setItem('sabay-staff-subtab', 'stats');
             }}
             className="text-[#0A0A0A] hover:text-white/20 focus:outline-none cursor-pointer select-none ml-1 inline-flex items-center transition-colors"
             title="Secure Portal"
@@ -849,8 +830,12 @@ function OrderDataConsumerWrapper({
   );
 }
 
+const normalizePathname = (pathname: string): string => {
+  return pathname.replace(/\/+$/, '').toLowerCase() || '/';
+};
+
 const getTabFromPath = (path: string): 'customer' | 'kitchen' | 'admin' | 'cashier' => {
-  const lower = path.toLowerCase();
+  const lower = normalizePathname(path);
   if (lower.startsWith('/kitchen')) return 'kitchen';
   if (lower.startsWith('/admin')) return 'admin';
   if (lower.startsWith('/cashier')) return 'cashier';
@@ -860,25 +845,31 @@ const getTabFromPath = (path: string): 'customer' | 'kitchen' | 'admin' | 'cashi
 export default function App() {
   const [activeTab, setActiveTab] = useState<'customer' | 'kitchen' | 'admin' | 'cashier'>(() => {
     if (typeof window === 'undefined') return 'customer';
-    const fromPath = getTabFromPath(window.location.pathname);
+    const normalizedPath = normalizePathname(window.location.pathname);
+    const fromPath = getTabFromPath(normalizedPath);
     // If URL points to a specific backend tab, use it directly
     if (fromPath !== 'customer') return fromPath;
-    // If URL is '/' but staff was previously on a backend tab, restore it
-    try {
-      const isStaffAuth = safeStorage.getItem('sabay-staff-auth') === 'true';
-      if (isStaffAuth) {
-        const savedTab = safeStorage.getItem('sabay-staff-active-tab');
-        if (savedTab === 'admin' || savedTab === 'cashier' || savedTab === 'kitchen') {
-          // Sync URL to reflect the restored tab
-          const savedSubTab = safeStorage.getItem('sabay-staff-subtab');
-          const restoredPath = savedTab === 'admin'
-            ? (savedSubTab ? `/admin?tab=${savedSubTab}` : '/admin')
-            : `/${savedTab}`;
-          window.history.replaceState({}, '', restoredPath);
-          return savedTab;
+    // Only restore previous staff tab when visiting bare root '/' with no customer query params
+    if (normalizedPath === '/' && !window.location.search) {
+      try {
+        if (sessionAuth.isAuthenticated()) {
+          const savedTab =
+            safeSessionStorage.getItem('sabay-staff-active-tab') ||
+            safeStorage.getItem('sabay-staff-active-tab');
+          if (savedTab === 'admin' || savedTab === 'cashier' || savedTab === 'kitchen') {
+            // Sync URL to reflect the restored tab
+            const savedSubTab =
+              safeSessionStorage.getItem('sabay-staff-subtab') ||
+              safeStorage.getItem('sabay-staff-subtab');
+            const restoredPath = savedTab === 'admin'
+              ? (savedSubTab ? `/admin?tab=${savedSubTab}` : '/admin')
+              : `/${savedTab}`;
+            window.history.replaceState({}, '', restoredPath);
+            return savedTab;
+          }
         }
-      }
-    } catch { /* ignore */ }
+      } catch { /* ignore */ }
+    }
     return 'customer';
   });
 

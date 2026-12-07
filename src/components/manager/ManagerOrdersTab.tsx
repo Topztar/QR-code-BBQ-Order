@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Trash2, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Order } from '../../types';
 import { apiFetch } from '../../lib/api';
+import { isTakeoutOrder } from '../../utils/orderUtils';
 import { collection, query, orderBy, limit, startAfter, getDocs, where, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 
@@ -65,7 +66,6 @@ export const ManagerOrdersTab: React.FC<ManagerOrdersTabProps> = ({
     try {
       let q = query(
         collection(db, 'orders'),
-        where('isDeleted', '==', false),
         orderBy('createdAt', 'desc'),
         limit(50)
       );
@@ -96,7 +96,9 @@ export const ManagerOrdersTab: React.FC<ManagerOrdersTabProps> = ({
       const snap = await getDocs(q);
       if (!snap.empty) {
         setLastDoc(snap.docs[snap.docs.length - 1]);
-        const fetched = snap.docs.map(d => ({ id: d.id, ...d.data() } as Order));
+        const fetched = snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as Order))
+          .filter(o => o.isDeleted !== true);
         setHistoryOrders(prev => {
           const existingIds = new Set(prev.map(o => o.id));
           const newUnique = fetched.filter(o => !existingIds.has(o.id));
@@ -337,7 +339,7 @@ export const ManagerOrdersTab: React.FC<ManagerOrdersTabProps> = ({
                   <tr key={o.id} className="hover:bg-white/[2%] transition duration-150">
                     <td className="py-3 px-4 font-mono font-bold text-white text-sm">{o.id || ''}</td>
                     <td className="py-3 px-4 text-zinc-500">{o.createdAt ? new Date(o.createdAt).toLocaleString() : 'N/A'}</td>
-                    <td className="py-3 px-4 text-center font-bold text-white">{o.takeoutInfo || String(o.tableNumber || '').includes('外帶') || o.tableNumber === 'takeout' ? `單號: #${o.id}` : `${o.tableNumber || 'N/A'} 桌`}</td>
+                    <td className="py-3 px-4 text-center font-bold text-white">{isTakeoutOrder(o) ? `單號: #${o.id}` : `${o.tableNumber || 'N/A'} 桌`}</td>
                     <td className="py-3 px-4 flex items-center space-x-2.5">
                       <img src={o.customerAvatar || 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&q=80&w=150'} defaultValue="" alt="avatar" className="w-6 h-6 rounded-full object-cover border border-white/10" referrerPolicy="no-referrer" />
                       <span className="font-bold text-white truncate max-w-[120px] block">{o.customerName || 'N/A'}</span>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { DishFormModal } from './modals/DishFormModal';
 import { CategoryFormModal } from './modals/CategoryFormModal';
 import { TableSettingModal } from './modals/TableSettingModal';
@@ -59,6 +59,13 @@ export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
   const [catError, setCatError] = useState<string | null>(null);
   const [tableError, setTableError] = useState<string | null>(null);
   const [tableSuccess, setTableSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isTableFormOpen) {
+      setTableError(null);
+      setTableSuccess(null);
+    }
+  }, [isTableFormOpen]);
 
   const handleSaveItemSubmit = async (formData: any) => {
     try {

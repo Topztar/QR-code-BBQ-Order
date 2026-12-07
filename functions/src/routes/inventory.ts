@@ -27,9 +27,9 @@ export function registerInventoryRoutes(app: express.Application, ctx: RouteCont
   const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
   const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
 
-get('/ingredients', async (_req, res) => {
+get('/ingredients', requireStaffAuth, async (_req, res) => {
   try {
-    res.setHeader('Cache-Control', 'public, max-age=10, s-maxage=60, stale-while-revalidate=120');
+    res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
     const snapshot = await db.collection('ingredients').select('id', 'name', 'stock', 'minThreshold', 'unit').get();
     const ingredients = snapshot.docs.map(doc => doc.data());
     res.json(ingredients);

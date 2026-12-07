@@ -7,8 +7,9 @@ import { PaidModDetails } from '../../../types';
 import { buildKitchenReceipt, buildCustomerReceipt } from '../../../utils/receiptBuilder';
 import { memberService } from '../../../services/memberService';
 import { getMaskedEmail } from '../ManagerDashboardUtils';
-import { orderCalculationService } from '@sabay/shared';
+import { orderCalculationService, formatTableDisplayLabel } from '@sabay/shared';
 import { useModalEscape } from '../../../hooks/useModalEscape';
+import { isTakeoutOrder } from '../../../utils/orderUtils';
 
 class ModalErrorBoundary extends Component<{children: React.ReactNode, onClose: () => void}, {hasError: boolean}> {
   state = { hasError: false };
@@ -221,7 +222,11 @@ export const OrderDetailDrilldownModal: React.FC<OrderDetailDrilldownModalProps>
                         </div>
                       ) : (
                         <div className="flex flex-col items-start gap-1 mt-0.5">
-                          <p className="font-extrabold text-sm text-white">{selectedOrder.tableNumber} {(selectedOrder.tableNumber && String(selectedOrder.tableNumber || '').includes('外帶')) ? '' : '桌'}</p>
+                          <p className="font-extrabold text-sm text-white">
+                            {isTakeoutOrder(selectedOrder)
+                              ? formatTableDisplayLabel(selectedOrder.tableNumber)
+                              : `${selectedOrder.tableNumber} 桌`}
+                          </p>
                           <button
                             type="button"
                             onClick={() => {
@@ -468,7 +473,14 @@ export const OrderDetailDrilldownModal: React.FC<OrderDetailDrilldownModalProps>
                         </div>
                         <div className="col-span-2">
                           <span className="text-zinc-500 block text-[10px] mb-0.5">預訂取餐時間 Pickup Time</span>
-                          <span className="text-amber-400 font-black font-mono text-sm">{selectedOrder.pickupTime}</span>
+                          <span className="text-amber-400 font-black font-mono text-sm">
+                            {(() => {
+                              const pDate = selectedOrder.takeoutInfo?.pickupDate || selectedOrder.pickupDate;
+                              const pTime = selectedOrder.takeoutInfo?.pickupTime || selectedOrder.pickupTime;
+                              if (pDate && pTime) return `${pDate} ${pTime}`;
+                              return pTime || '即刻取餐';
+                            })()}
+                          </span>
                         </div>
                       </div>
                     </div>

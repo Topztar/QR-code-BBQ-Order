@@ -3,7 +3,11 @@ import { OrderItem, Language, MenuItem } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import { TRANSLATIONS } from '../../data';
 import { ShoppingCart, X } from 'lucide-react';
-import { orderCalculationService } from '@sabay/shared';
+import {
+  orderCalculationService,
+  isTakeoutTable,
+  formatTableDisplayLabel,
+} from '@sabay/shared';
 
 export interface CustomerCartDrawerProps {
   isCartOpen: boolean;
@@ -57,6 +61,9 @@ export const CustomerCartDrawer: React.FC<CustomerCartDrawerProps> = ({
   t,
 }) => {
   if (!isCartOpen) return null;
+
+  const isSelectedTableTakeout = isTakeoutTable(selectedTable);
+  const formattedTableLabel = formatTableDisplayLabel(selectedTable);
 
   const hasSoldOutItems = cart.some(cartItem => {
     const matchedMenu = menuItems.find(m => m.id === cartItem.menuItemId);
@@ -622,21 +629,37 @@ export const CustomerCartDrawer: React.FC<CustomerCartDrawerProps> = ({
                   : servicePaused && !urlReservationParams?.reservationNo
                     ? TRANSLATIONS.kitchenPaused?.[currentLang] ||
                       '⚠️ 廚房暫停接單中，暫時停用下單 (Kitchen Paused)'
-                    : currentLang === 'zh'
-                      ? `確認 ${String(selectedTable || '').includes('外帶') ? selectedTable : `${selectedTable} 桌`} 並下單 (請至櫃台結帳)`
-                      : currentLang === 'en'
-                        ? `Confirm Table ${selectedTable} & Order (Pay at Counter)`
-                        : currentLang === 'th'
-                          ? `ยืนยัน โต๊ะ ${selectedTable} และสั่งอาหาร (ชำระเงินที่เคาน์เตอร์)`
-                          : currentLang === 'ja'
-                            ? `${selectedTable}番テーブルで注文確定 (レジで決済)`
-                            : currentLang === 'ko'
-                              ? `${selectedTable}번 테이블 주문 확인 (카운터에서 결제)`
-                              : currentLang === 'ru'
-                                ? `Подтвердить стол ${selectedTable} и оформить (Оплата на кассе)`
-                                : currentLang === 'es'
-                                  ? `Confirmar mesa ${selectedTable} y pedir (Pagar en caja)`
-                                  : `Xác nhận bàn ${selectedTable} và đặt món (Thanh toán tại quầy)`}
+                    : isSelectedTableTakeout
+                      ? currentLang === 'zh'
+                        ? `確認 ${formattedTableLabel} 並下單 (請至櫃台結帳)`
+                        : currentLang === 'en'
+                          ? `Confirm Takeout${formattedTableLabel !== '外帶' ? ` (${formattedTableLabel})` : ''} & Order (Pay at Counter)`
+                          : currentLang === 'th'
+                            ? `ยืนยัน สั่งกลับบ้าน${formattedTableLabel !== '外帶' ? ` (${formattedTableLabel})` : ''} และสั่งอาหาร (ชำระเงินที่เคาน์เตอร์)`
+                            : currentLang === 'ja'
+                              ? `テイクアウト${formattedTableLabel !== '外帶' ? `(${formattedTableLabel})` : ''}で注文確定 (レジで決済)`
+                              : currentLang === 'ko'
+                                ? `포장${formattedTableLabel !== '外帶' ? `(${formattedTableLabel})` : ''} 주문 확인 (카운터에서 결제)`
+                                : currentLang === 'ru'
+                                  ? `Подтвердить заказ с собой (${formattedTableLabel}) (Оплата на кассе)`
+                                  : currentLang === 'es'
+                                    ? `Confirmar para llevar (${formattedTableLabel}) y pedir (Pagar en caja)`
+                                    : `Xác nhận mang về (${formattedTableLabel}) và đặt món (Thanh toán tại quầy)`
+                      : currentLang === 'zh'
+                        ? `確認 ${selectedTable} 桌 並下單 (請至櫃台結帳)`
+                        : currentLang === 'en'
+                          ? `Confirm Table ${selectedTable} & Order (Pay at Counter)`
+                          : currentLang === 'th'
+                            ? `ยืนยัน โต๊ะ ${selectedTable} และสั่งอาหาร (ชำระเงินที่เคาน์เตอร์)`
+                            : currentLang === 'ja'
+                              ? `${selectedTable}番テーブルで注文確定 (レジで決済)`
+                              : currentLang === 'ko'
+                                ? `${selectedTable}번 테이블 주문 확인 (카운터에서 결제)`
+                                : currentLang === 'ru'
+                                  ? `Подтвердить стол ${selectedTable} и оформить (Оплата на кассе)`
+                                  : currentLang === 'es'
+                                    ? `Confirmar mesa ${selectedTable} y pedir (Pagar en caja)`
+                                    : `Xác nhận bàn ${selectedTable} và đặt món (Thanh toán tại quầy)`}
               </span>
             </button>
           </div>

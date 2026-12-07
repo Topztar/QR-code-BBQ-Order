@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Maximize2, ShoppingBag, Minus, Plus, Trash2 } from 'lucide-react';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
-import { orderCalculationService } from '@sabay/shared';
+import { orderCalculationService, formatTableDisplayLabel } from '@sabay/shared';
 import { getLocalizedText } from '../../../utils/i18n';
+import { isTakeoutOrder } from '../../../utils/orderUtils';
 import { Language, TableConfig, Order } from '../../../types';
 
 export interface CashierOrderDetailPanelProps {
@@ -204,6 +205,30 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
   const hasMultipleCandidates = allConnectedOrders.length > 1;
   const hasMultipleSameTable = sameTableOrders.length > 1;
 
+  const selectedTableObj = tables.find(t => t.id === cashierSelectedOrder.tableNumber);
+  const [localPreservedFor, setLocalPreservedFor] = useState<string>(selectedTableObj?.preservedFor || '');
+  const preservedDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setLocalPreservedFor(selectedTableObj?.preservedFor || '');
+  }, [selectedTableObj?.id, selectedTableObj?.preservedFor]);
+
+  useEffect(() => {
+    return () => {
+      if (preservedDebounceRef.current) clearTimeout(preservedDebounceRef.current);
+    };
+  }, []);
+
+  const commitDetailPreservedFor = async (tableId: string, value: string, currentValue: string) => {
+    if (preservedDebounceRef.current) {
+      clearTimeout(preservedDebounceRef.current);
+      preservedDebounceRef.current = null;
+    }
+    if (value !== currentValue && onUpdateTableStatus) {
+      await onUpdateTableStatus(tableId, { preservedFor: value, preservedSource: 'manual' });
+    }
+  };
+
   return (
     <div className={`bg-[#121212] border border-white/15 rounded-2xl p-6 w-full ${getPanelWidthClass(cashierPanelWidth)} max-h-[92vh] flex flex-col relative shadow-2xl animate-scaleUp overflow-y-auto min-w-0`} id="cashier-checkout-left-subpanel">
       {/* Top Close button icon */}
@@ -304,7 +329,12 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
               <div className="flex items-center gap-3 flex-wrap mt-1">
                 <h4 className="font-extrabold text-base text-white flex items-center gap-1.5">
                   <ShoppingBag size={18} className="text-[#E5B453]" />
-                  <span>櫃檯收銀中： 第 {cashierSelectedOrder.tableNumber || ''} {(cashierSelectedOrder.tableNumber && String(cashierSelectedOrder.tableNumber || '').includes('外帶')) ? '' : '桌'}</span>
+                  <span>
+                    櫃檯收銀中：{' '}
+                    {isTakeoutOrder(cashierSelectedOrder)
+                      ? formatTableDisplayLabel(cashierSelectedOrder.tableNumber)
+                      : `第 ${cashierSelectedOrder.tableNumber || ''} 桌`}
+                  </span>
                 </h4>
                 {editingOrderTableId === cashierSelectedOrder.id ? (
                   <div className="flex items-center gap-1.5 bg-black/40 border border-white/15 rounded-lg px-2 py-1" id="editing-order-table-section-cashier">
@@ -426,7 +456,7 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
 
           {/* Dine-In Minimum Spend Reminder Alert */}
           {(() => {
-            const isDineIn = !(cashierSelectedOrder.tableNumber && String(cashierSelectedOrder.tableNumber || '').includes('外帶'));
+            const isDineIn = !isTakeoutOrder(cashierSelectedOrder);
             const orderGuests = cashierSelectedOrder.guestCount || 1;
             const selOrderCalcs = orderCalculationService.calculateOrderPricing(cashierSelectedOrder, menuItems);
             const selOrderDisplayTotal = selOrderCalcs.total;
@@ -715,7 +745,7 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
 
           {/* Table Status & Merging Control panel */}
           {(() => {
-            const isDineIn = !(cashierSelectedOrder.tableNumber && String(cashierSelectedOrder.tableNumber || '').includes('外帶'));
+            const isDineIn = !isTakeoutOrder(cashierSelectedOrder);
             if (!isDineIn) return null;
             
             const tbId = cashierSelectedOrder.tableNumber;
@@ -750,7 +780,8 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
                         if (onUpdateTableStatus) {
                           await onUpdateTableStatus(tbId, { 
                             status: newStatus as any, 
-                            preservedFor: newStatus === 'preserved' ? newPresName : '' 
+                            preservedFor: newStatus === 'preserved' ? newPresName : '',
+                            ...(newStatus === 'preserved' ? { preservedSource: 'manual' as const } : {}),
                           });
                         }
                       }}
@@ -768,12 +799,20 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
                         <span className="text-[10px] text-rose-400 font-bold block">保留姓名 / 持有者 Reservation Name:</span>
                         <input
                           type="text"
-                          value={tbObj?.preservedFor || ''}
+                          value={localPreservedFor}
                           placeholder="請修改保留人姓名"
-                          onChange={async (e) => {
-                            if (onUpdateTableStatus) {
-                              await onUpdateTableStatus(tbId, { preservedFor: e.target.value });
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setLocalPreservedFor(val);
+                            if (preservedDebounceRef.current) {
+                              clearTimeout(preservedDebounceRef.current);
                             }
+                            preservedDebounceRef.current = setTimeout(() => {
+                              void commitDetailPreservedFor(tbId, val, tbObj?.preservedFor || '');
+                            }, 500);
+                          }}
+                          onBlur={(e) => {
+                            void commitDetailPreservedFor(tbId, e.target.value, tbObj?.preservedFor || '');
                           }}
                           className="bg-black/45 border border-white/10 focus:border-rose-400 rounded-lg text-white text-xs py-1 px-2.5 w-full font-sans"
                         />

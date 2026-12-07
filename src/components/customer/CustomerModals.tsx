@@ -1,32 +1,22 @@
-import React, { Component } from 'react';
-import { safeStorage } from '../../lib/safeStorage';
+import React, { useEffect, useMemo } from 'react';
+import {
+  getAvailableTakeoutPickupOptions,
+  validateTakeoutPickupTime,
+  type TakeoutPickupDayOption,
+} from '@sabay/shared';
 import { sanitizePhoneDigits, isValidTaiwanPhone, TAIWAN_PHONE_ERROR_MSG } from '../../utils/phoneValidator';
-import { getTaiwanTimeParts } from '../../utils/dateUtils';
 import { useModalEscape } from '../../hooks/useModalEscape';
+import { CustomerModalErrorBoundary } from './CustomerModalErrorBoundary';
 
-const localStorage = safeStorage;
+const WEEKDAY_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 
-class ModalErrorBoundary extends Component<{children: React.ReactNode, onClose: () => void, isInline?: boolean}, {hasError: boolean}> {
-  state = { hasError: false };
-  static getDerivedStateFromError() { return { hasError: true }; }
-  componentDidCatch(error: any, errorInfo: any) { console.error("Modal Render Error:", error, errorInfo); }
-  render() {
-    if (this.state.hasError) {
-      if (this.props.isInline) {
-        return <button onClick={() => this.setState({ hasError: false })} className="text-xs bg-rose-500/10 text-rose-400 px-3 py-1.5 rounded-lg border border-rose-500/20 m-2">重試載入</button>;
-      }
-      return (
-        <div className="fixed inset-0 bg-black/90 backdrop-blur-sm z-[10000] flex items-center justify-center p-4 text-xs font-sans">
-          <div className="bg-zinc-900 border border-rose-500/50 rounded-2xl p-6 max-w-md w-full text-center space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-rose-400">彈出視窗載入發生異常</h3>
-            <button type="button" onClick={this.props.onClose} className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-lg transition">關閉視窗 Close</button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
+const formatPickupDateLabel = (day: TakeoutPickupDayOption): string => {
+  const shortDate = day.date.slice(5).replace('-', '/');
+  const weekday = WEEKDAY_ZH[day.dayOfWeek] || '';
+  if (day.isToday) return `今日 ${shortDate} (${weekday})`;
+  if (day.isTomorrow) return `明日 ${shortDate} (${weekday})`;
+  return `${shortDate} (${weekday})`;
+};
 export interface CustomerLightboxModalProps {
   activeLightboxImg: string | null;
   setActiveLightboxImg: (img: string | null) => void;
@@ -41,7 +31,7 @@ export const CustomerLightboxModal: React.FC<CustomerLightboxModalProps> = ({
   if (!activeLightboxImg) return null;
 
   return (
-    <ModalErrorBoundary onClose={() => setActiveLightboxImg(null)}>
+    <CustomerModalErrorBoundary onClose={() => setActiveLightboxImg(null)}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/95 z-[100] flex flex-col items-center justify-center p-4 transition-all duration-300 animate-fade-in"
@@ -76,9 +66,16 @@ export const CustomerLightboxModal: React.FC<CustomerLightboxModalProps> = ({
         💡 本照片已自動進行向量與點陣雙重高畫質等比例縮放，完美適應您目前的螢幕尺寸及視窗解析度。
       </p>
       </div>
-    </ModalErrorBoundary>
+    </CustomerModalErrorBoundary>
   );
 };
+
+export interface TakeoutCheckoutOverride {
+  customerName: string;
+  phone: string;
+  pickupDate: string;
+  pickupTime: string;
+}
 
 export interface CustomerTakeoutModalProps {
   showTakeoutFormModal: boolean;
@@ -87,13 +84,17 @@ export interface CustomerTakeoutModalProps {
   setTakeoutCustomerName: (val: string) => void;
   takeoutPhone: string;
   setTakeoutPhone: (val: string) => void;
+  takeoutPickupDate: string;
+  setTakeoutPickupDate: (val: string) => void;
   takeoutPickupTime: string;
   setTakeoutPickupTime: (val: string) => void;
   takeoutTimeError: string | null;
   setTakeoutTimeError: (val: string | null) => void;
   operatingHours?: any[];
+  restDays?: string[];
+  servicePaused?: boolean;
   isCheckoutSubmitting: boolean;
-  handleCheckout: (skipTakeoutCheck?: boolean) => Promise<void>;
+  handleCheckout: (skipTakeoutCheck?: boolean, takeoutOverride?: TakeoutCheckoutOverride) => Promise<void>;
   setIsCartOpen?: (val: boolean) => void;
 }
 
@@ -104,11 +105,15 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
   setTakeoutCustomerName,
   takeoutPhone,
   setTakeoutPhone,
+  takeoutPickupDate,
+  setTakeoutPickupDate,
   takeoutPickupTime,
   setTakeoutPickupTime,
   takeoutTimeError,
   setTakeoutTimeError,
   operatingHours = [],
+  restDays = [],
+  servicePaused = false,
   isCheckoutSubmitting,
   handleCheckout,
   setIsCartOpen,
@@ -118,72 +123,54 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
     if (setIsCartOpen) setIsCartOpen(true);
   });
 
-  if (!showTakeoutFormModal) return null;
+  // SSOT pickup date & slot options in Asia/Taipei (UTC+8):
+  // Handles 7-day rollover, restDays, overnight spillover, and 20-min prep buffer.
+  const pickupOptions = useMemo(() => {
+    if (!showTakeoutFormModal) return null;
+    return getAvailableTakeoutPickupOptions(
+      { operatingHours, restDays, servicePaused },
+      Date.now(),
+      { prepBufferMinutes: 20, stepMinutes: 15, maxLookaheadDays: 7 }
+    );
+  }, [showTakeoutFormModal, operatingHours, restDays, servicePaused]);
 
-  // Helper to compute available pickup time slots based on general operating hours
-  const { dayOfWeek, hours, minutes } = getTaiwanTimeParts();
-  const currentMinutes = hours * 60 + minutes;
+  const availableDays = pickupOptions?.days ?? [];
+  const selectedDayOption = useMemo(() => {
+    if (availableDays.length === 0) return null;
+    return availableDays.find((d) => d.date === takeoutPickupDate) || availableDays[0];
+  }, [availableDays, takeoutPickupDate]);
 
-  const generalSlots = (operatingHours || []).filter(
-    (s: any) => s && s.isActive && !s.isReservableOnly
-  );
-
-  // Generate 15-min pickup time options
-  const generatedTimeSlots: { value: string; label: string }[] = [];
-  const activeTodaySlots = generalSlots.filter((s: any) => !s.days || s.days.includes(dayOfWeek));
-
-  activeTodaySlots.forEach((slot: any) => {
-    const [startH, startM] = (slot.start || '00:00').split(':').map(Number);
-    const [endH, endM] = (slot.end || '23:59').split(':').map(Number);
-    const startTotal = startH * 60 + startM;
-    const endTotal = endH * 60 + endM;
-
-    // Determine if current time falls within this slot
-    const isNowInsideSlot = startTotal <= endTotal
-      ? currentMinutes >= startTotal && currentMinutes <= endTotal
-      : currentMinutes >= startTotal || currentMinutes <= endTotal;
-
-    // If current time is inside the slot, apply 20-minute prep buffer; otherwise allow starting from slot start
-    const earliestAllowedMinute = isNowInsideSlot ? currentMinutes + 20 : startTotal;
-
-    if (startTotal <= endTotal) {
-      for (let m = startTotal; m <= endTotal; m += 15) {
-        if (m >= earliestAllowedMinute) {
-          const hh = String(Math.floor(m / 60)).padStart(2, '0');
-          const mm = String(m % 60).padStart(2, '0');
-          const val = `${hh}:${mm}`;
-          if (!generatedTimeSlots.some(t => t.value === val)) {
-            generatedTimeSlots.push({ value: val, label: val });
-          }
-        }
-      }
-    } else {
-      // Overnight slot (e.g. 17:00 to 02:00)
-      for (let m = startTotal; m < 1440; m += 15) {
-        if (!isNowInsideSlot || m >= earliestAllowedMinute || (currentMinutes <= endTotal)) {
-          const hh = String(Math.floor(m / 60)).padStart(2, '0');
-          const mm = String(m % 60).padStart(2, '0');
-          const val = `${hh}:${mm}`;
-          if (!generatedTimeSlots.some(t => t.value === val)) {
-            generatedTimeSlots.push({ value: val, label: val });
-          }
-        }
-      }
-      for (let m = 0; m <= endTotal; m += 15) {
-        if (!isNowInsideSlot || currentMinutes > endTotal || m >= earliestAllowedMinute) {
-          const hh = String(Math.floor(m / 60)).padStart(2, '0');
-          const mm = String(m % 60).padStart(2, '0');
-          const val = `${hh}:${mm}`;
-          if (!generatedTimeSlots.some(t => t.value === val)) {
-            generatedTimeSlots.push({ value: val, label: `${val} (隔日凌晨)` });
-          }
-        }
-      }
+  useEffect(() => {
+    if (!showTakeoutFormModal || !pickupOptions) return;
+    if (pickupOptions.days.length === 0) {
+      if (takeoutPickupDate) setTakeoutPickupDate('');
+      if (takeoutPickupTime) setTakeoutPickupTime('');
+      return;
     }
-  });
+
+    const matchedDay = pickupOptions.days.find((d) => d.date === takeoutPickupDate) || pickupOptions.days[0];
+    if (matchedDay.date !== takeoutPickupDate) {
+      setTakeoutPickupDate(matchedDay.date);
+    }
+    if (!matchedDay.times.includes(takeoutPickupTime)) {
+      setTakeoutPickupTime(matchedDay.times[0] || '');
+    }
+  }, [
+    showTakeoutFormModal,
+    pickupOptions,
+    takeoutPickupDate,
+    takeoutPickupTime,
+    setTakeoutPickupDate,
+    setTakeoutPickupTime,
+  ]);
+
+  if (!showTakeoutFormModal || !pickupOptions) return null;
+
+  const hasAvailableSlots = availableDays.length > 0 && Boolean(selectedDayOption && selectedDayOption.slots.length > 0);
+  const rolledOverFromToday = hasAvailableSlots && !availableDays[0].isToday;
 
   return (
-    <ModalErrorBoundary onClose={() => setShowTakeoutFormModal(false)}>
+    <CustomerModalErrorBoundary onClose={() => setShowTakeoutFormModal(false)}>
       <div 
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[60] flex items-center justify-center p-4 overflow-y-auto animate-fadeIn"
@@ -194,15 +181,20 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
             <span className="text-xl">🥡</span> 外帶訂單資料填寫
           </h3>
           <p className="text-zinc-400 text-xs mt-1">
-            為了提供您最好的餐點品質，請留下聯絡資訊與預計取餐時間。
+            為了提供您最好的餐點品質，請留下聯絡資訊與營業時間內之預計取餐日期與時間。
           </p>
         </div>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!takeoutCustomerName || !takeoutPhone || !takeoutPickupTime) {
+            const trimmedName = takeoutCustomerName.trim();
+            if (!trimmedName) {
+              setTakeoutTimeError('請輸入有效的顧客姓名 (Customer Name)');
               return;
+            }
+            if (trimmedName !== takeoutCustomerName) {
+              setTakeoutCustomerName(trimmedName);
             }
 
             const cleanPhone = sanitizePhoneDigits(takeoutPhone, 10);
@@ -211,48 +203,44 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
               return;
             }
 
-            // Validate takeout pickup time to align with active general operating hours
-            const [h, m] = takeoutPickupTime.split(':').map(Number);
-            const pickupMinutes = h * 60 + m;
-
-            if (generalSlots.length > 0) {
-              let isValid = false;
-              for (const slot of generalSlots) {
-                if (slot.days && Array.isArray(slot.days) && !slot.days.includes(dayOfWeek)) {
-                  continue;
-                }
-                const [startH, startM] = (slot.start || '00:00').split(':').map(Number);
-                const [endH, endM] = (slot.end || '23:59').split(':').map(Number);
-                const startTotal = startH * 60 + startM;
-                const endTotal = endH * 60 + endM;
-
-                if (startTotal <= endTotal) {
-                  if (pickupMinutes >= startTotal && pickupMinutes <= endTotal) {
-                    isValid = true;
-                    break;
-                  }
-                } else {
-                  if (pickupMinutes >= startTotal || pickupMinutes <= endTotal) {
-                    isValid = true;
-                    break;
-                  }
-                }
-              }
-
-              if (!isValid) {
-                const timeRangesStr = generalSlots
-                  .filter((s: any) => !s.days || s.days.includes(dayOfWeek))
-                  .map((s: any) => `${s.start}-${s.end}`)
-                  .join(', ');
-                setTakeoutTimeError(
-                  `取餐時間必須在一般營業時間內 (${timeRangesStr || '本日無一般營業'})`
-                );
-                return;
-              }
+            if (!hasAvailableSlots || !selectedDayOption) {
+              setTakeoutTimeError('目前暫無可預約取餐之營業時段，請稍後再試或洽詢現場人員');
+              return;
             }
+
+            const effectiveDate = selectedDayOption.date;
+            const effectiveTime = selectedDayOption.times.includes(takeoutPickupTime)
+              ? takeoutPickupTime
+              : selectedDayOption.times[0] || '';
+
+            const validation = validateTakeoutPickupTime(
+              { operatingHours, restDays, servicePaused },
+              effectiveTime,
+              {
+                pickupDate: effectiveDate,
+                prepBufferMinutes: 20,
+                graceMinutes: 0,
+                maxLookaheadDays: 7,
+              }
+            );
+
+            if (!validation.isValid) {
+              setTakeoutTimeError(validation.error || '取餐時間必須對齊餐廳一般營業時間');
+              return;
+            }
+
+            const resolvedDate = validation.resolvedDate || effectiveDate;
+            const resolvedTime = validation.resolvedTime || effectiveTime;
+            setTakeoutPickupDate(resolvedDate);
+            setTakeoutPickupTime(resolvedTime);
             setTakeoutTimeError(null);
             setShowTakeoutFormModal(false);
-            handleCheckout(true);
+            handleCheckout(true, {
+              customerName: trimmedName,
+              phone: cleanPhone,
+              pickupDate: resolvedDate,
+              pickupTime: resolvedTime,
+            });
           }}
           className="flex flex-col flex-1 min-h-0"
         >
@@ -266,7 +254,10 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
                 type="text"
                 required
                 value={takeoutCustomerName}
-                onChange={(e) => setTakeoutCustomerName(e.target.value)}
+                onChange={(e) => {
+                  setTakeoutCustomerName(e.target.value);
+                  setTakeoutTimeError(null);
+                }}
                 placeholder="請輸入您的姓名 (Name)"
                 className="w-full bg-black/40 border border-blue-500/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500/50 transition-colors"
               />
@@ -297,51 +288,92 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
               </p>
             </div>
 
-            {/* 預計取餐時間 */}
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-bold text-blue-300 block">
-                預計取餐時間 Pickup Time <span className="text-rose-400">*</span>
-              </label>
-              {generatedTimeSlots.length > 0 ? (
-                <select
-                  required
-                  value={takeoutPickupTime}
-                  onChange={(e) => {
-                    setTakeoutPickupTime(e.target.value);
-                    setTakeoutTimeError(null);
-                  }}
-                  className="w-full bg-black/40 border border-blue-500/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500/50 transition-colors font-mono"
-                >
-                  <option value="" disabled className="bg-zinc-900 text-zinc-400">
-                    請選擇預計取餐時間 (每 15 分鐘一班)
-                  </option>
-                  {generatedTimeSlots.map((slot) => (
-                    <option key={slot.value} value={slot.value} className="bg-zinc-900 text-white">
-                      {slot.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="time"
-                  required
-                  value={takeoutPickupTime}
-                  onChange={(e) => {
-                    setTakeoutPickupTime(e.target.value);
-                    setTakeoutTimeError(null);
-                  }}
-                  className="w-full bg-black/40 border border-blue-500/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500/50 transition-colors font-mono"
-                />
-              )}
-              {takeoutTimeError && (
-                <p className="text-[11px] text-rose-400 font-bold mt-1 animate-pulse">
-                  {takeoutTimeError}
-                </p>
-              )}
-              <p className="text-[10px] text-amber-300/80 italic mt-1">
-                ※ 餐點製作約需 20~30 分鐘，敬請稍候。
+            {/* 預計取餐日期與時間（SSOT 對齊餐廳營業時間） */}
+            {hasAvailableSlots && selectedDayOption ? (
+              <div className="space-y-3">
+                {rolledOverFromToday && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200 leading-relaxed">
+                    {pickupOptions.isTodayRestDay
+                      ? '📅 今日為店家特休日，已自動為您順延至最近可取餐營業日。'
+                      : '⏰ 目前已過今日可點餐取餐時段，已自動為您順延至最近營業日。'}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="takeout-pickup-date-select"
+                    className="text-[11px] font-bold text-blue-300 block"
+                  >
+                    預計取餐日期 Pickup Date <span className="text-rose-400">*</span>
+                  </label>
+                  <select
+                    id="takeout-pickup-date-select"
+                    required
+                    value={selectedDayOption.date}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setTakeoutPickupDate(nextDate);
+                      const nextDay = availableDays.find((d) => d.date === nextDate);
+                      if (nextDay && !nextDay.times.includes(takeoutPickupTime)) {
+                        setTakeoutPickupTime(nextDay.times[0] || '');
+                      }
+                      setTakeoutTimeError(null);
+                    }}
+                    className="w-full bg-black/40 border border-blue-500/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500/50 transition-colors font-mono"
+                  >
+                    {availableDays.map((day) => (
+                      <option key={day.date} value={day.date} className="bg-zinc-900 text-white">
+                        {formatPickupDateLabel(day)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="takeout-pickup-time-select"
+                    className="text-[11px] font-bold text-blue-300 block"
+                  >
+                    預計取餐時間 Pickup Time <span className="text-rose-400">*</span>
+                  </label>
+                  <select
+                    id="takeout-pickup-time-select"
+                    required
+                    value={
+                      selectedDayOption.times.includes(takeoutPickupTime)
+                        ? takeoutPickupTime
+                        : selectedDayOption.times[0] || ''
+                    }
+                    onChange={(e) => {
+                      setTakeoutPickupTime(e.target.value);
+                      setTakeoutTimeError(null);
+                    }}
+                    className="w-full bg-black/40 border border-blue-500/20 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500/50 transition-colors font-mono"
+                  >
+                    {selectedDayOption.slots.map((slot) => (
+                      <option key={slot.time} value={slot.time} className="bg-zinc-900 text-white">
+                        {slot.isOvernightSpillover ? `${slot.time} (凌晨營業)` : slot.time}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3 text-xs text-rose-200 leading-relaxed">
+                {pickupOptions.isServicePaused
+                  ? '⚠️ 目前店家暫停接單中，暫時無法預約外帶取餐，請稍後再試。'
+                  : '⚠️ 未來 7 日內暫無開放一般外帶取餐之營業時段，請洽詢現場工作人員。'}
+              </div>
+            )}
+
+            {takeoutTimeError && (
+              <p className="text-[11px] text-rose-400 font-bold mt-1 animate-pulse">
+                {takeoutTimeError}
               </p>
-            </div>
+            )}
+            <p className="text-[10px] text-amber-300/80 italic mt-1">
+              ※ 餐點皆為現點現做，約需 20~30 分鐘備餐，取餐時段已自動對齊餐廳營業時間。
+            </p>
           </div>
 
           {/* Footer */}
@@ -358,8 +390,12 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isCheckoutSubmitting}
-              className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black rounded-xl transition cursor-pointer shadow-lg shadow-blue-500/20 active:scale-95 flex items-center gap-2 text-xs"
+              disabled={isCheckoutSubmitting || !hasAvailableSlots}
+              className={`px-6 py-2.5 font-black rounded-xl transition flex items-center gap-2 text-xs ${
+                isCheckoutSubmitting || !hasAvailableSlots
+                  ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed opacity-60'
+                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white cursor-pointer shadow-lg shadow-blue-500/20 active:scale-95'
+              }`}
             >
               {isCheckoutSubmitting ? '傳送中...' : '確認並送出訂單'}
             </button>
@@ -367,6 +403,6 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
         </form>
       </div>
       </div>
-    </ModalErrorBoundary>
+    </CustomerModalErrorBoundary>
   );
 };

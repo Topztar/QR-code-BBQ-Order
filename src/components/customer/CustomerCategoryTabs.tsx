@@ -10,6 +10,7 @@ export interface CustomerCategoryTabsProps {
   currentLang: Language;
   isSimplifiedMode?: boolean;
   isMerchantMode?: boolean;
+  isStaffAuthenticated?: boolean;
   setIsMerchantMode: (val: boolean) => void;
   setShowPasscodeModal: (val: boolean) => void;
 }
@@ -21,9 +22,14 @@ const CustomerCategoryTabsBase: React.FC<CustomerCategoryTabsProps> = ({
   currentLang,
   isSimplifiedMode = false,
   isMerchantMode = false,
+  isStaffAuthenticated = false,
   setIsMerchantMode,
   setShowPasscodeModal,
 }) => {
+  const hasMerchantEntryParam =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('merchant') === '1';
+  const showMerchantControls = isMerchantMode || isStaffAuthenticated || hasMerchantEntryParam;
   const visibleCategories = useMemo(() => {
     return categories.filter((cat) => cat.showOnCustomerPage !== false);
   }, [categories]);
@@ -64,31 +70,33 @@ const CustomerCategoryTabsBase: React.FC<CustomerCategoryTabsProps> = ({
         >
           {TRANSLATIONS.categories?.[currentLang] || '精選分類'}
         </label>
-        <div className="self-start sm:self-center">
-          {isMerchantMode ? (
-            <div className="flex items-center space-x-2">
-              <span className="bg-amber-500/10 text-amber-400 border border-amber-500/25 px-2.5 py-1 rounded-full text-[10px] font-black animate-pulse flex items-center gap-1 shadow-sm font-sans select-none">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                店面即時控制中 Device Admin Active
-              </span>
+        {showMerchantControls && (
+          <div className="self-start sm:self-center">
+            {isMerchantMode ? (
+              <div className="flex items-center space-x-2">
+                <span className="bg-amber-500/10 text-amber-400 border border-amber-500/25 px-2.5 py-1 rounded-full text-[10px] font-black animate-pulse flex items-center gap-1 shadow-sm font-sans select-none">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  店面即時控制中 Device Admin Active
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsMerchantMode(false)}
+                  className="text-rose-400 hover:text-rose-300 hover:bg-rose-500/15 px-2.5 py-1 rounded bg-[#0F0F0F] border border-rose-500/20 text-[10px] font-black cursor-pointer uppercase transition font-sans"
+                >
+                  關閉管理 (Exit)
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={() => setIsMerchantMode(false)}
-                className="text-rose-400 hover:text-rose-300 hover:bg-rose-500/15 px-2.5 py-1 rounded bg-[#0F0F0F] border border-rose-500/20 text-[10px] font-black cursor-pointer uppercase transition font-sans"
+                onClick={() => setShowPasscodeModal(true)}
+                className="text-white/30 hover:text-amber-400 transition px-2 py-1 text-[10px] font-bold tracking-wider font-mono uppercase bg-transparent hover:bg-white/5 rounded border border-white/5 hover:border-amber-500/20 cursor-pointer"
               >
-                關閉管理 (Exit)
+                ⚙️ 店家沽清/庫存即時控制 (Merchant Setup)
               </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowPasscodeModal(true)}
-              className="text-white/30 hover:text-amber-400 transition px-2 py-1 text-[10px] font-bold tracking-wider font-mono uppercase bg-transparent hover:bg-white/5 rounded border border-white/5 hover:border-amber-500/20 cursor-pointer"
-            >
-              ⚙️ 店家沽清/庫存即時控制 (Merchant Setup)
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div
@@ -104,10 +112,6 @@ const CustomerCategoryTabsBase: React.FC<CustomerCategoryTabsProps> = ({
               id={`cat-tab-${cat.id}`}
               onClick={() => {
                 setSelectedCategory(cat.id);
-                const targetSec = document.getElementById(`cat-section-${cat.id}`);
-                if (targetSec) {
-                  targetSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
               }}
               className={`px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold flex items-center space-x-2 transition shrink-0 cursor-pointer active:scale-95 duration-200 select-none ${
                 isSelected

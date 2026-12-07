@@ -69,12 +69,12 @@ export const TableSettingModal: React.FC<TableSettingModalProps> = ({
   return (
     <div
       role="dialog" aria-modal="true"
-      className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center text-xs font-sans animate-fadeIn"
+      className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 text-xs font-sans animate-fadeIn"
       onClick={handleSafeClose}
     >
       <form
         onSubmit={handleFormSubmit}
-        className="bg-[#121212] border-t border-white/10 w-full h-full md:h-full lg:h-full flex flex-col overflow-hidden animate-scaleUp"
+        className="bg-[#121212] border border-white/10 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-scaleUp shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -158,7 +158,7 @@ export const TableSettingModal: React.FC<TableSettingModalProps> = ({
         <div className="flex justify-end space-x-2 p-5 border-t border-white/5 bg-zinc-900/40 flex-shrink-0 text-xs">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleSafeClose}
             className="px-4 py-1.5 hover:bg-white/5 border border-white/10 rounded transition cursor-pointer text-white"
           >
             取消

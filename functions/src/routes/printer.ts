@@ -325,6 +325,7 @@ get('/printer/settings', async (_req, res) => {
         headerPrefix: '★★★ 廚房工作備餐單 ★★★',
         footerSuffix: '請主廚盡速配餐出餐！',
         printTelephone: '0966626408',
+        printAddress: '桃園市大園區高鐵北路二段198號1樓',
         printTimeEnabled: true
       },
       bill: {
@@ -346,10 +347,17 @@ get('/printer/settings', async (_req, res) => {
         headerPrefix: '★★★ 顧客結帳明細單 ★★★',
         footerSuffix: '謝謝光臨，歡迎再度光臨！',
         printTelephone: '0966626408',
+        printAddress: '桃園市大園區高鐵北路二段198號1樓',
         printTimeEnabled: true
       }
     };
-    res.json(sysData.livePrinterSettings || defaultSettings);
+    const mergedSettings = sysData.livePrinterSettings
+      ? {
+          kitchen: { ...defaultSettings.kitchen, ...(sysData.livePrinterSettings.kitchen || {}) },
+          bill: { ...defaultSettings.bill, ...(sysData.livePrinterSettings.bill || {}) }
+        }
+      : defaultSettings;
+    res.json(mergedSettings);
   } catch (error) {
     sendErrorResponse(res, error);
   }

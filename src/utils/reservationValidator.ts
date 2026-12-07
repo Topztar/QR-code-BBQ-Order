@@ -35,7 +35,8 @@ export function isSameDayReservation(resDateStr: string, referenceDate: Date = n
 export function isReservationTimeAllowed(
   resDateStr: string,
   resTimeStr: string,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  options?: { bypassAdvanceHours?: boolean }
 ): { allowed: boolean; reason?: string } {
   if (!resDateStr || !resTimeStr) {
     return { allowed: false, reason: '請選擇預約日期與時間' };
@@ -46,7 +47,7 @@ export function isReservationTimeAllowed(
     return { allowed: false, reason: '無法預約過去的日期' };
   }
 
-  if (resDateStr === todayStr) {
+  if (resDateStr === todayStr && !options?.bypassAdvanceHours) {
     const resMins = parseTimeToMinutes(resTimeStr);
     const currentMins = referenceDate.getHours() * 60 + referenceDate.getMinutes();
     const minAllowedMins = currentMins + MIN_RESERVATION_ADVANCE_MINUTES;
@@ -73,7 +74,8 @@ export function getAvailableReservationSlots(
   dateStr: string,
   operatingHours: any[] = [],
   restDays: string[] = [],
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  options?: { bypassAdvanceHours?: boolean }
 ): string[] {
   if (!dateStr) return [];
   if (restDays && restDays.includes(dateStr)) return [];
@@ -114,8 +116,8 @@ export function getAvailableReservationSlots(
     }
   }
 
-  // If today, filter slots to only >= now + 4 hours (240 mins)
-  if (dateStr === todayStr) {
+  // If today, filter slots to only >= now + 4 hours (240 mins) unless staff bypassAdvanceHours is enabled
+  if (dateStr === todayStr && !options?.bypassAdvanceHours) {
     const currentMins = referenceDate.getHours() * 60 + referenceDate.getMinutes();
     const minAllowedMins = currentMins + MIN_RESERVATION_ADVANCE_MINUTES;
     return baseSlots.filter((slot) => parseTimeToMinutes(slot) >= minAllowedMins);
@@ -298,31 +300,6 @@ export function validateTableMonopoly(
         error: `過度佔用桌席：用餐人數 (${guestCount}人) 無需使用多張桌席，請縮減指定桌席以釋出多餘空位！`
       };
     }
-  }
-
-  return { valid: true };
-}
-
-/**
- * Validates reservation capacity constraints
- */
-export function validateCapacity(
-  resGuestsInput: number,
-  availableWindowCapacity: number,
-  designatedCapacity: number
-): { valid: boolean; error?: string } {
-  if (availableWindowCapacity > 0 && resGuestsInput > availableWindowCapacity) {
-    return {
-      valid: false,
-      error: `⚠️ 用餐人數 (${resGuestsInput}人) 超過該時段（含3小時用餐時段）可容納之剩餘客席上限 (${availableWindowCapacity}人)！`
-    };
-  }
-
-  if (designatedCapacity > 0 && resGuestsInput > designatedCapacity) {
-    return {
-      valid: false,
-      error: `⚠️ 指定桌號加總人數上限 (${designatedCapacity}人) 不足：不可低於用餐人數 (${resGuestsInput}人)！請於下方加選桌位或調減人數。`
-    };
   }
 
   return { valid: true };

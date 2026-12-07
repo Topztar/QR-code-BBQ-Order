@@ -32,7 +32,14 @@ export const ORDER_LIST_FIELDS = [
   'quickNotes',
   'isFlagged',
   'flagReason',
+  'pickupTime',
+  'pickupDate',
   'takeoutInfo',
+  'source',
+  'utm_medium',
+  'reservationNo',
+  'reservationDate',
+  'reservationTime',
   'clientOrderId',
   'version',
   'updatedAt',
@@ -238,39 +245,49 @@ export async function fetchHistoricalOrdersExport(db: Firestore, rawDays: unknow
   const thresholdMs = Date.now() - days * 24 * 60 * 60 * 1000;
   const thresholdIso = new Date(thresholdMs).toISOString();
 
-  const activeQuery: Query = db
-    .collection('orders')
-    .where('status', '==', 'completed')
-    .where('createdAt', '>=', thresholdIso);
-
-  const archivedQuery: Query = db
-    .collection('archived_orders')
-    .where('status', '==', 'completed')
-    .where('createdAt', '>=', thresholdIso);
-
-  const [activeSnapshot, archivedSnapshot] = await Promise.all([
-    activeQuery
+  // Query both 'completed' and 'paid' settled statuses in parallel using existing (status ASC, createdAt DESC) index
+  const settledStatuses = ['completed', 'paid'] as const;
+  const activeQueries: Array<Promise<any>> = settledStatuses.map((status) =>
+    db
+      .collection('orders')
+      .where('status', '==', status)
+      .where('createdAt', '>=', thresholdIso)
       .limit(1000)
       .get()
       .catch((err) => {
-        console.warn('[orders/export] Active orders query fallback:', err);
+        console.warn(`[orders/export] Active orders query (${status}) fallback:`, err);
         return { docs: [] } as any;
-      }),
-    archivedQuery
+      })
+  );
+
+  const archivedQueries: Array<Promise<any>> = settledStatuses.map((status) =>
+    db
+      .collection('archived_orders')
+      .where('status', '==', status)
+      .where('createdAt', '>=', thresholdIso)
       .limit(1000)
       .get()
       .catch((err) => {
-        console.warn('[orders/export] Archived orders query fallback:', err);
+        console.warn(`[orders/export] Archived orders query (${status}) fallback:`, err);
         return { docs: [] } as any;
-      }),
+      })
+  );
+
+  const [activeSnapshots, archivedSnapshots] = await Promise.all([
+    Promise.all(activeQueries),
+    Promise.all(archivedQueries),
   ]);
 
   const orderMap = new Map<string, any>();
-  archivedSnapshot.docs.forEach((doc: any) => {
-    orderMap.set(doc.id, { id: doc.id, ...doc.data() });
+  archivedSnapshots.forEach((snap: any) => {
+    (snap?.docs || []).forEach((doc: any) => {
+      orderMap.set(doc.id, { id: doc.id, ...doc.data() });
+    });
   });
-  activeSnapshot.docs.forEach((doc: any) => {
-    orderMap.set(doc.id, { id: doc.id, ...doc.data() });
+  activeSnapshots.forEach((snap: any) => {
+    (snap?.docs || []).forEach((doc: any) => {
+      orderMap.set(doc.id, { id: doc.id, ...doc.data() });
+    });
   });
 
   const orders = Array.from(orderMap.values());

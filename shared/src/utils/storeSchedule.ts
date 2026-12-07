@@ -1,4 +1,4 @@
-import type { OperatingHourSlot } from '../types';
+import type { OperatingHourSlot, PromoCombo } from '../types';
 
 export const TAIPEI_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -112,6 +112,43 @@ export function parseClockMinutes(timeStr: string | undefined | null, fallbackMi
   }
   if (h === 24 && m > 0) return fallbackMinutes;
   return h * 60 + m;
+}
+
+/**
+ * Parses a clock string ("H:MM" or "HH:MM") into minutes since midnight [0, 1440].
+ * Returns null if input is missing or malformed.
+ */
+export function parseTimeToMinutes(timeStr?: string | null): number | null {
+  const parsed = parseClockMinutes(timeStr, -1);
+  return parsed < 0 ? null : parsed;
+}
+
+/**
+ * Normalizes promo combo configuration from any supported schema
+ * (PromoCombo[], `{ combos }`, single legacy PromoCombo object, or system settings doc)
+ * into a canonical PromoCombo[] array.
+ */
+export function normalizePromoCombos(raw: unknown): PromoCombo[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.filter((c): c is PromoCombo => Boolean(c && typeof c === 'object'));
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.livePromoCombos) && obj.livePromoCombos.length > 0) {
+      return obj.livePromoCombos.filter((c): c is PromoCombo => Boolean(c && typeof c === 'object'));
+    }
+    if (obj.livePromoCombo) {
+      return normalizePromoCombos(obj.livePromoCombo);
+    }
+    if (Array.isArray(obj.combos)) {
+      return obj.combos.filter((c): c is PromoCombo => Boolean(c && typeof c === 'object'));
+    }
+    if (typeof obj.requiredQty === 'number' || typeof obj.discountAmount === 'number') {
+      return [obj as unknown as PromoCombo];
+    }
+  }
+  return [];
 }
 
 function normalizeSlot(slot: StoreScheduleSlotInput, idx: number): NormalizedScheduleSlot {
@@ -435,4 +472,417 @@ export function formatOperatingHourSlotLabel(
   const start = typeof slot?.start === 'string' ? slot.start.trim() : '';
   const end = typeof slot?.end === 'string' ? slot.end.trim() : '';
   return `${label} (${start} - ${end})`;
+}
+
+const STRICT_24H_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const STRICT_ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export interface TakeoutPickupOptionsConfig {
+  prepBufferMinutes?: number;
+  stepMinutes?: number;
+  maxLookaheadDays?: number;
+}
+
+export interface TakeoutPickupTimeOption {
+  time: string;
+  timestampMs: number;
+  isOvernightSpillover: boolean;
+}
+
+export interface TakeoutPickupDayOption {
+  date: string;
+  dayOfWeek: number;
+  isToday: boolean;
+  isTomorrow: boolean;
+  dayOffset: number;
+  slots: TakeoutPickupTimeOption[];
+  times: string[];
+}
+
+export interface TakeoutPickupOptionsResult {
+  nowMs: number;
+  todayDateStr: string;
+  isServicePaused: boolean;
+  isStoreOpenNow: boolean;
+  isTodayRestDay: boolean;
+  days: TakeoutPickupDayOption[];
+  defaultDate: string | null;
+  defaultTime: string | null;
+}
+
+export interface ValidateTakeoutPickupTimeOptions {
+  pickupDate?: string | null;
+  nowMs?: number;
+  prepBufferMinutes?: number;
+  graceMinutes?: number;
+  maxLookaheadDays?: number;
+}
+
+export type TakeoutPickupValidationReason =
+  | 'invalid_format'
+  | 'invalid_date'
+  | 'service_paused'
+  | 'rest_day'
+  | 'too_soon'
+  | 'out_of_range'
+  | 'outside_hours';
+
+export interface ValidateTakeoutPickupTimeResult {
+  isValid: boolean;
+  error?: string;
+  reason?: TakeoutPickupValidationReason;
+  resolvedDate?: string;
+  resolvedTime?: string;
+  pickupTimestampMs?: number;
+}
+
+interface DayOpenInterval {
+  startMin: number;
+  endMin: number;
+  isOvernightSpillover: boolean;
+}
+
+function formatClockMinutes(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.floor(totalMinutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function parseTaipeiDateStartUtcMs(dateStr: string): number | null {
+  const match = dateStr.trim().match(STRICT_ISO_DATE_REGEX);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const utcCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcCheck.getUTCFullYear() !== year ||
+    utcCheck.getUTCMonth() + 1 !== month ||
+    utcCheck.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return Date.UTC(year, month - 1, day) - TAIPEI_UTC_OFFSET_MS;
+}
+
+/**
+ * Computes half-open [startMin, endMin) general (non-reservable-only) operating intervals
+ * for a specific Asia/Taipei calendar date, respecting explicit restDays and overnight spillover.
+ */
+function getGeneralOpenIntervalsForDay(
+  normalized: NormalizedSettings,
+  dayTw: TaipeiTimeComponents
+): DayOpenInterval[] {
+  // Explicit current-date rest-day gate (cannot rely solely on slotMatchesAt which only checks prevDateStr)
+  if (normalized.restDaySet.has(dayTw.dateStr)) {
+    return [];
+  }
+
+  if (!normalized.hasConfiguredSlotsArray) {
+    return normalized.legacyExplicitClosed
+      ? []
+      : [{ startMin: 0, endMin: 24 * 60, isOvernightSpillover: false }];
+  }
+
+  const generalSlots = normalized.activeSlots.filter((s) => !s.isReservableOnly);
+  if (generalSlots.length === 0) {
+    return [];
+  }
+
+  const intervals: DayOpenInterval[] = [];
+  for (const slot of generalSlots) {
+    if (slot.isAllDay) {
+      if (slot.days.includes(dayTw.dayOfWeek)) {
+        intervals.push({ startMin: 0, endMin: 24 * 60, isOvernightSpillover: false });
+      }
+      continue;
+    }
+
+    if (!slot.isOvernight) {
+      if (slot.days.includes(dayTw.dayOfWeek) && slot.endMinutes > slot.startMinutes) {
+        intervals.push({
+          startMin: slot.startMinutes,
+          endMin: slot.endMinutes,
+          isOvernightSpillover: false,
+        });
+      }
+      continue;
+    }
+
+    // Overnight shift (e.g. 17:00 - 00:30):
+    // Segment 1: post-midnight spillover [00:00, endMinutes) belonging to previous day's shift
+    if (
+      slot.endMinutes > 0 &&
+      slot.days.includes(dayTw.prevDayOfWeek) &&
+      !normalized.restDaySet.has(dayTw.prevDateStr)
+    ) {
+      intervals.push({
+        startMin: 0,
+        endMin: slot.endMinutes,
+        isOvernightSpillover: true,
+      });
+    }
+
+    // Segment 2: evening segment [startMinutes, 24:00) on this day's shift
+    if (slot.days.includes(dayTw.dayOfWeek) && slot.startMinutes < 24 * 60) {
+      intervals.push({
+        startMin: slot.startMinutes,
+        endMin: 24 * 60,
+        isOvernightSpillover: false,
+      });
+    }
+  }
+
+  return intervals;
+}
+
+/**
+ * SSOT generator for available takeout pickup dates and time slots in Asia/Taipei (UTC+8).
+ * Enforces general (non-reservable-only) slots, explicit restDays, overnight spillover,
+ * 20-min prep buffer, and multi-day rollover up to `maxLookaheadDays` (default 7).
+ */
+export function getAvailableTakeoutPickupOptions(
+  settings: StoreScheduleSettingsInput | null | undefined,
+  nowMs: number = Date.now(),
+  opts?: TakeoutPickupOptionsConfig
+): TakeoutPickupOptionsResult {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const prepBufferMinutes =
+    typeof opts?.prepBufferMinutes === 'number' && opts.prepBufferMinutes >= 0
+      ? opts.prepBufferMinutes
+      : 20;
+  const stepMinutes =
+    typeof opts?.stepMinutes === 'number' && opts.stepMinutes >= 1 ? Math.floor(opts.stepMinutes) : 15;
+  const maxLookaheadDays =
+    typeof opts?.maxLookaheadDays === 'number' && opts.maxLookaheadDays >= 0
+      ? Math.floor(opts.maxLookaheadDays)
+      : 7;
+
+  const normalized = normalizeSettings(settings);
+  const todayTw = getTaipeiTimeComponents(safeNowMs);
+  const instant = evaluateInstant(normalized, safeNowMs, false);
+
+  if (normalized.isServicePaused) {
+    return {
+      nowMs: safeNowMs,
+      todayDateStr: todayTw.dateStr,
+      isServicePaused: true,
+      isStoreOpenNow: false,
+      isTodayRestDay: instant.isRestDay,
+      days: [],
+      defaultDate: null,
+      defaultTime: null,
+    };
+  }
+
+  const earliestAllowedMs = safeNowMs + prepBufferMinutes * MINUTE_MS;
+  const days: TakeoutPickupDayOption[] = [];
+
+  for (let dayOffset = 0; dayOffset <= maxLookaheadDays; dayOffset++) {
+    const dayStartMs = todayTw.dayStartUtcMs + dayOffset * DAY_MS;
+    const dayTw = getTaipeiTimeComponents(dayStartMs + 1000);
+    const intervals = getGeneralOpenIntervalsForDay(normalized, dayTw);
+    if (intervals.length === 0) continue;
+
+    const earliestMinOnDay =
+      earliestAllowedMs > dayStartMs
+        ? Math.ceil((earliestAllowedMs - dayStartMs) / MINUTE_MS)
+        : 0;
+
+    const slotMap = new Map<number, TakeoutPickupTimeOption>();
+    for (const interval of intervals) {
+      const stepsToSkip =
+        earliestMinOnDay > interval.startMin
+          ? Math.ceil((earliestMinOnDay - interval.startMin) / stepMinutes)
+          : 0;
+      const firstMin = interval.startMin + Math.max(0, stepsToSkip) * stepMinutes;
+
+      for (let m = firstMin; m < interval.endMin; m += stepMinutes) {
+        if (m < 0 || m >= 24 * 60) continue;
+        const timestampMs = dayStartMs + m * MINUTE_MS;
+        if (timestampMs < earliestAllowedMs) continue;
+        if (!slotMap.has(m)) {
+          slotMap.set(m, {
+            time: formatClockMinutes(m),
+            timestampMs,
+            isOvernightSpillover: interval.isOvernightSpillover,
+          });
+        }
+      }
+    }
+
+    if (slotMap.size > 0) {
+      const sortedSlots = Array.from(slotMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([, opt]) => opt);
+
+      days.push({
+        date: dayTw.dateStr,
+        dayOfWeek: dayTw.dayOfWeek,
+        isToday: dayOffset === 0,
+        isTomorrow: dayOffset === 1,
+        dayOffset,
+        slots: sortedSlots,
+        times: sortedSlots.map((s) => s.time),
+      });
+    }
+  }
+
+  return {
+    nowMs: safeNowMs,
+    todayDateStr: todayTw.dateStr,
+    isServicePaused: false,
+    isStoreOpenNow: instant.isOpen,
+    isTodayRestDay: instant.isRestDay,
+    days,
+    defaultDate: days[0]?.date ?? null,
+    defaultTime: days[0]?.times[0] ?? null,
+  };
+}
+
+/**
+ * SSOT validator for customer/API takeout pickup times in Asia/Taipei (UTC+8).
+ * Enforces strict 24h HH:MM format, restDays, general operating intervals, overnight spillover,
+ * and prep buffer (with configurable server grace, default 20m - 5m = 15m).
+ * When `pickupDate` is omitted (legacy callers), scans `0..maxLookaheadDays` for the earliest valid date.
+ */
+export function validateTakeoutPickupTime(
+  settings: StoreScheduleSettingsInput | null | undefined,
+  pickupTime: string | null | undefined,
+  opts?: ValidateTakeoutPickupTimeOptions
+): ValidateTakeoutPickupTimeResult {
+  const trimmedTime = typeof pickupTime === 'string' ? pickupTime.trim() : '';
+  if (!trimmedTime || !STRICT_24H_TIME_REGEX.test(trimmedTime)) {
+    return {
+      isValid: false,
+      error: '預計取餐時間格式不正確，請使用 24 小時制 HH:MM（例如 18:30）',
+      reason: 'invalid_format',
+    };
+  }
+
+  const targetMinutes = parseTimeToMinutes(trimmedTime);
+  if (targetMinutes === null || targetMinutes >= 24 * 60) {
+    return {
+      isValid: false,
+      error: '預計取餐時間格式不正確，請使用 24 小時制 HH:MM（例如 18:30）',
+      reason: 'invalid_format',
+    };
+  }
+
+  const safeNowMs = typeof opts?.nowMs === 'number' && Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+  const prepBufferMinutes =
+    typeof opts?.prepBufferMinutes === 'number' && opts.prepBufferMinutes >= 0
+      ? opts.prepBufferMinutes
+      : 20;
+  const graceMinutes =
+    typeof opts?.graceMinutes === 'number' && opts.graceMinutes >= 0 ? opts.graceMinutes : 5;
+  const maxLookaheadDays =
+    typeof opts?.maxLookaheadDays === 'number' && opts.maxLookaheadDays >= 0
+      ? Math.floor(opts.maxLookaheadDays)
+      : 7;
+
+  const normalized = normalizeSettings(settings);
+  if (normalized.isServicePaused) {
+    return {
+      isValid: false,
+      error: '目前店家暫停接單中，暫時無法預約外帶取餐',
+      reason: 'service_paused',
+    };
+  }
+
+  const todayTw = getTaipeiTimeComponents(safeNowMs);
+  const effectiveLeadMinutes = Math.max(0, prepBufferMinutes - graceMinutes);
+  const minAllowedMs = safeNowMs + effectiveLeadMinutes * MINUTE_MS;
+
+  const rawDate = typeof opts?.pickupDate === 'string' ? opts.pickupDate.trim() : '';
+
+  if (rawDate) {
+    const targetDayStartUtcMs = parseTaipeiDateStartUtcMs(rawDate);
+    if (targetDayStartUtcMs === null) {
+      return {
+        isValid: false,
+        error: '預計取餐日期格式不正確，請使用 YYYY-MM-DD',
+        reason: 'invalid_date',
+      };
+    }
+
+    const dayDiff = Math.round((targetDayStartUtcMs - todayTw.dayStartUtcMs) / DAY_MS);
+    if (dayDiff > maxLookaheadDays) {
+      return {
+        isValid: false,
+        error: `外帶預約最多僅開放未來 ${maxLookaheadDays} 天內取餐`,
+        reason: 'out_of_range',
+      };
+    }
+
+    const targetMs = targetDayStartUtcMs + targetMinutes * MINUTE_MS;
+    if (dayDiff < 0 || targetMs < minAllowedMs) {
+      return {
+        isValid: false,
+        error: '預計取餐時間早於目前可製作時間，請重新選擇有效取餐時段',
+        reason: 'too_soon',
+      };
+    }
+
+    if (normalized.restDaySet.has(rawDate)) {
+      return {
+        isValid: false,
+        error: `${rawDate} 為店家特休日，請改選其他營業日取餐`,
+        reason: 'rest_day',
+      };
+    }
+
+    const targetDayTw = getTaipeiTimeComponents(targetDayStartUtcMs + 1000);
+    const intervals = getGeneralOpenIntervalsForDay(normalized, targetDayTw);
+    const inOpenSlot = intervals.some(
+      (iv) => targetMinutes >= iv.startMin && targetMinutes < iv.endMin
+    );
+
+    if (!inOpenSlot) {
+      return {
+        isValid: false,
+        error: `${rawDate} ${trimmedTime} 非外帶營業取餐時段，請選擇營業時間內之時段`,
+        reason: 'outside_hours',
+      };
+    }
+
+    return {
+      isValid: true,
+      resolvedDate: rawDate,
+      resolvedTime: trimmedTime,
+      pickupTimestampMs: targetMs,
+    };
+  }
+
+  // Backward-compatible path when pickupDate is omitted:
+  // Scan 0..maxLookaheadDays for the earliest open general day where targetMs >= minAllowedMs.
+  for (let dayOffset = 0; dayOffset <= maxLookaheadDays; dayOffset++) {
+    const dayStartMs = todayTw.dayStartUtcMs + dayOffset * DAY_MS;
+    const dayTw = getTaipeiTimeComponents(dayStartMs + 1000);
+    if (normalized.restDaySet.has(dayTw.dateStr)) continue;
+
+    const targetMs = dayStartMs + targetMinutes * MINUTE_MS;
+    if (targetMs < minAllowedMs) continue;
+
+    const intervals = getGeneralOpenIntervalsForDay(normalized, dayTw);
+    const inOpenSlot = intervals.some(
+      (iv) => targetMinutes >= iv.startMin && targetMinutes < iv.endMin
+    );
+    if (inOpenSlot) {
+      return {
+        isValid: true,
+        resolvedDate: dayTw.dateStr,
+        resolvedTime: trimmedTime,
+        pickupTimestampMs: targetMs,
+      };
+    }
+  }
+
+  return {
+    isValid: false,
+    error: `${trimmedTime} 非外帶營業取餐時段，請選擇營業時間內之時段`,
+    reason: 'outside_hours',
+  };
 }

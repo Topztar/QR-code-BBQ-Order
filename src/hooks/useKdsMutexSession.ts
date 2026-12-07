@@ -113,7 +113,7 @@ export function useKdsMutexSession(
           method: 'POST',
           body: JSON.stringify({ deviceId: currentDeviceId })
         });
-        if (res.status === 409) {
+        if (res.status === 409 || res.status === 403) {
           const data = await res.json().catch(() => ({}));
           if (data.code === 'PREEMPTED' || data.error?.includes('取代')) {
             setIsKitchenPreempted(true);

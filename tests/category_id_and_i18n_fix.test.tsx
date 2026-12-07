@@ -11,7 +11,6 @@ import {
   normalizeCategoryId,
   generateRandomCategoryId,
   resolveCategoryId,
-  resolveCategoryMultilingualNames,
   autoFillCategoryTranslations,
 } from '../src/utils/i18n';
 import { validateCategoryPayload } from '../functions/src/validators';

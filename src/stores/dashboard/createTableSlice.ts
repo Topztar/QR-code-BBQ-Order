@@ -13,11 +13,9 @@ export const createTableSlice: StateCreator<
   editingTableObj: null,
   setEditingTableObj: (obj) => set({ editingTableObj: obj }),
   
-  tableError: null,
-  setTableError: (val) => set({ tableError: val }),
-  
-  tableSuccess: null,
-  setTableSuccess: (val) => set({ tableSuccess: val }),
+  // Deprecated no-op shims retained for ManagerDashboard compatibility; TableSettingModal state lives in ManagerModalContainer
+  setTableError: () => {},
+  setTableSuccess: () => {},
   
   selectedFineTuneTableId: null,
   setSelectedFineTuneTableId: (id) => set({ selectedFineTuneTableId: id }),

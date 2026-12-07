@@ -6,6 +6,7 @@ import { openCashDrawerViaBridge } from '../../../lib/posBridgeClient';
 import { apiFetch } from '../../../lib/api';
 import { Order } from '../../../types';
 import { getMaskedEmail } from '../ManagerDashboardUtils';
+import { isTakeoutTable } from '@sabay/shared';
 
 export interface CashierCheckoutPanelProps {
   cashierPanelWidth: number;
@@ -179,7 +180,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
         if (onUpdateTableStatus) {
           const uniqueTableIds: string[] = Array.from(new Set<string>(mergedTableIds));
           for (const tid of uniqueTableIds) {
-            if (tid && !tid.includes('外帶')) {
+            if (tid && !isTakeoutTable(tid)) {
               const remainingUnpaidForTable = orders.filter(
                 o => String(o.tableNumber).trim() === String(tid).trim() &&
                 !staticMergedOrders.some(m => m.id === o.id) &&

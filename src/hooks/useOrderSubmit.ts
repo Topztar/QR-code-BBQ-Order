@@ -19,10 +19,13 @@ export interface OrderDataPayload {
   customerAvatar?: string;
   isMember?: boolean;
   customerPhone?: string;
+  pickupTime?: string;
+  pickupDate?: string;
   takeoutInfo?: {
-    customerName: string;
-    phone: string;
-    pickupTime: string;
+    customerName?: string;
+    phone?: string;
+    pickupTime?: string;
+    pickupDate?: string;
   };
   source?: string;
   utm_medium?: string;
@@ -58,9 +61,23 @@ export function useOrderSubmit(
     }
     activeOrderSubmissionsRef.current.add(clientOrderId);
 
+    const resolvedPickupTime = orderData.pickupTime || orderData.takeoutInfo?.pickupTime || undefined;
+    const resolvedPickupDate = orderData.pickupDate || orderData.takeoutInfo?.pickupDate || undefined;
+    const normalizedTakeoutInfo = orderData.takeoutInfo
+      ? {
+          ...orderData.takeoutInfo,
+          ...(resolvedPickupTime ? { pickupTime: resolvedPickupTime } : {}),
+          ...(resolvedPickupDate ? { pickupDate: resolvedPickupDate } : {}),
+        }
+      : undefined;
+
     const orderPayload = {
       ...orderData,
       clientOrderId,
+      pickupTime: resolvedPickupTime,
+      pickupDate: resolvedPickupDate,
+      takeoutInfo: normalizedTakeoutInfo,
+      isDeleted: false,
       source: orderData.source || 'direct',
       utm_medium: orderData.utm_medium,
       notificationSent: false,
@@ -93,7 +110,10 @@ export function useOrderSubmit(
       reservationDate: orderPayload.reservationDate,
       reservationTime: orderPayload.reservationTime,
       customerPhone: orderPayload.customerPhone,
-      takeoutInfo: orderPayload.takeoutInfo,
+      pickupTime: resolvedPickupTime,
+      pickupDate: resolvedPickupDate,
+      takeoutInfo: normalizedTakeoutInfo,
+      isDeleted: false,
       source: orderPayload.source || 'direct',
       utm_medium: orderPayload.utm_medium,
       notificationSent: false,

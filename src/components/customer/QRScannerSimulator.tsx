@@ -5,6 +5,7 @@ import { TableConfig } from '../../types';
 export interface QRScannerSimulatorProps {
   isTableFixed: boolean;
   isOrderRoute: boolean;
+  isStaffAuthenticated?: boolean;
   tables: TableConfig[];
   handleSimulateScan: (tableId: string) => void;
 }
@@ -12,10 +13,13 @@ export interface QRScannerSimulatorProps {
 export const QRScannerSimulator: React.FC<QRScannerSimulatorProps> = ({
   isTableFixed,
   isOrderRoute,
+  isStaffAuthenticated = false,
   tables,
   handleSimulateScan,
 }) => {
-  if (isTableFixed || isOrderRoute) return null;
+  // Production hardening: expose simulator only in local dev or to authenticated staff
+  const allowSimulator = import.meta.env.DEV || isStaffAuthenticated;
+  if (!allowSimulator || isTableFixed || isOrderRoute) return null;
 
   return (
     <div className="bg-black/30 border border-white/5 rounded-3xl p-4.5 space-y-3 text-left">

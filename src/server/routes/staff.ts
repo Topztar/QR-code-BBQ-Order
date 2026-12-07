@@ -9,6 +9,52 @@ export interface StaffRouteContext {
   pinSalt?: string;
 }
 
+const MAX_LOCAL_SESSIONS = 12;
+const localStaffSessions = new Map<string, number>(); // token -> expiresAt
+
+export function safeLocalConstantTimeEqual(a: string | undefined | null, b: string | undefined | null): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function registerLocalStaffToken(token: string, ttlMs: number = 8 * 60 * 60 * 1000): void {
+  const now = Date.now();
+  for (const [k, exp] of localStaffSessions.entries()) {
+    if (exp <= now) localStaffSessions.delete(k);
+  }
+  while (localStaffSessions.size >= MAX_LOCAL_SESSIONS) {
+    const oldestKey = localStaffSessions.keys().next().value;
+    if (!oldestKey) break;
+    localStaffSessions.delete(oldestKey);
+  }
+  localStaffSessions.set(token, now + ttlMs);
+}
+
+export function isLocalStaffTokenValid(token: string | undefined | null): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  const now = Date.now();
+  for (const [storedToken, exp] of localStaffSessions.entries()) {
+    if (safeLocalConstantTimeEqual(storedToken, trimmed)) {
+      if (exp > now) return true;
+      localStaffSessions.delete(storedToken);
+      return false;
+    }
+  }
+  return false;
+}
+
+export function isLocalStaffRequest(req: express.Request): boolean {
+  const authHeader = req?.headers?.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.split('Bearer ')[1]?.trim();
+  return isLocalStaffTokenValid(token);
+}
+
 export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext) {
   const PIN_SALT = ctx.pinSalt || process.env.PIN_SALT || 'sabay-bbq-secure-salt-2026';
 
@@ -21,12 +67,12 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
 
   // Securely verify active staff session token
   app.get('/api/staff/verify', (req, res) => {
-    const authHeader = req.headers.authorization;
+    const authHeader = req?.headers?.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({ valid: false, error: '未授權存取：缺少有效安全憑證 (Unauthorized)' });
     }
     const token = authHeader.split('Bearer ')[1]?.trim();
-    if (token && token.startsWith('st_')) {
+    if (isLocalStaffTokenValid(token)) {
       return res.json({ valid: true });
     }
     return res.status(401).json({ valid: false, error: '安全憑證無效或已過期' });
@@ -57,10 +103,11 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
     const inputHash = hashPinLocal(pin);
     const targetHash = hashPinLocal(ctx.getLiveStaffPin());
 
-    if (inputHash === targetHash) {
+    if (safeLocalConstantTimeEqual(inputHash, targetHash)) {
       staffFailedAttempts = 0;
       staffLockedUntil = null;
       const sessionToken = `st_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
+      registerLocalStaffToken(sessionToken);
       return res.json({ success: true, access_token: sessionToken });
     }
 
@@ -92,7 +139,7 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
     }
 
     const targetHash = hashPinLocal(ctx.getLiveStaffPin());
-    if (hashPinLocal(currentPin) !== targetHash) {
+    if (!safeLocalConstantTimeEqual(hashPinLocal(currentPin), targetHash)) {
       staffFailedAttempts++;
       if (staffFailedAttempts >= 5) {
         staffLockedUntil = now + (15 * 60 * 1000);
@@ -115,8 +162,7 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
 
   // Admin Sanitize Test Data Endpoint (Parity with Cloud Functions)
   app.post(['/api/admin/clear-test-data', '/admin/clear-test-data'], (req, res) => {
-    const token = req.headers.authorization?.split('Bearer ')[1];
-    if (!token || !token.startsWith('st_')) {
+    if (!isLocalStaffRequest(req)) {
       return res.status(401).json({ error: '安全憑證無效或已過期' });
     }
 
@@ -136,7 +182,7 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
     }
 
     const targetHash = hashPinLocal(ctx.getLiveStaffPin());
-    if (hashPinLocal(pin) !== targetHash) {
+    if (!safeLocalConstantTimeEqual(hashPinLocal(pin), targetHash)) {
       staffFailedAttempts++;
       if (staffFailedAttempts >= 5) {
         staffLockedUntil = now + (15 * 60 * 1000);

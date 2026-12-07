@@ -1,4 +1,7 @@
 import type { Order } from './types';
+import { parseTableIds } from './utils/tableAllocation';
+import { isOrderAlreadyPaid } from './utils/orderStateMachine';
+import { TAIPEI_UTC_OFFSET_MS, parseTimeToMinutes } from './utils/storeSchedule';
 
 export interface OrderPricingInput {
   items?: any[];
@@ -227,18 +230,18 @@ export function deriveTableStatuses(
   nowMs: number,
   todayStr: string
 ): { tables: any[]; reservations: any[] } {
-  const now = new Date(nowMs);
-  
   const newTables = tables.map(tb => ({ ...tb }));
   const newReservations = reservations.map(r => ({ ...r }));
 
   newReservations.forEach(res => {
-    if (res.status === 'confirmed') {
-      const [year, month, day] = res.date.split('-').map(Number);
-      const [hour, minute] = res.time.split(':').map(Number);
-      if (!isNaN(year) && !isNaN(month) && !isNaN(day) && !isNaN(hour) && !isNaN(minute)) {
-        const resDateTime = new Date(year, month - 1, day, hour, minute);
-        const diffMinutes = (resDateTime.getTime() - now.getTime()) / (1000 * 60);
+    if (res && res.status === 'confirmed' && res.date && res.time) {
+      const [year, month, day] = String(res.date).split('-').map(Number);
+      const resMins = parseTimeToMinutes(res.time);
+      if (!isNaN(year) && !isNaN(month) && !isNaN(day) && resMins !== null) {
+        const hour = Math.floor(resMins / 60);
+        const minute = resMins % 60;
+        const resDateTimeMs = Date.UTC(year, month - 1, day, hour, minute) - TAIPEI_UTC_OFFSET_MS;
+        const diffMinutes = (resDateTimeMs - nowMs) / (1000 * 60);
         if (diffMinutes > -120 && diffMinutes <= 60) {
           res.status = 'upcoming';
         }
@@ -246,27 +249,78 @@ export function deriveTableStatuses(
     }
   });
 
+  const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+
   newTables.forEach(tb => {
-    const tblId = tb.id.toString().trim();
-    
-    // Find active orders for this table (not cancelled)
-    const activeOrders = orders.filter(o => 
-      String(o.tableNumber).trim() === tblId && 
-      o.status !== 'cancelled'
+    const tblId = String(tb.id ?? '').trim();
+
+    // Find active orders for this table (not cancelled, not soft-deleted; supports multi-table "4, 8")
+    const activeOrders = orders.filter(o =>
+      o &&
+      !o.isDeleted &&
+      o.status !== 'cancelled' &&
+      parseTableIds(o.tableNumber).includes(tblId)
     );
 
-    const unpaidActiveOrders = activeOrders.filter(o => !o.isPaid && o.status !== 'completed' && o.status !== 'paid');
+    // Unpaid active orders MUST include KDS-completed ('completed') orders that have NOT been paid yet
+    const unpaidActiveOrders = activeOrders.filter(o => !isOrderAlreadyPaid(o));
 
     if (unpaidActiveOrders.length > 0) {
       if (tb.status !== 'pending_checkout') {
         tb.status = 'in_use';
         tb.preservedFor = '';
+        tb.preservedSource = undefined;
         tb.cleaningStartedAt = null;
       }
       return;
     }
 
-    // If table was in_use or pending_checkout but has no unpaid active orders left
+    // Protect newly seated reservations ('seated' with 0 orders yet) from flipping to 'cleaning'
+    // while still allowing checked-out tables (a paid order occurred after seating, or >4h elapsed) to enter 'cleaning'.
+    if (tb.status === 'in_use') {
+      const todaySeatedRes = newReservations.find(r =>
+        r &&
+        r.status === 'seated' &&
+        String(r.date || '').trim() === todayStr &&
+        parseTableIds(r.tableNumber).includes(tblId)
+      );
+
+      if (todaySeatedRes) {
+        let seatedAnchorMs = todaySeatedRes.seatedAt ? Date.parse(todaySeatedRes.seatedAt) : NaN;
+        if (!Number.isFinite(seatedAnchorMs)) {
+          const [y, m, d] = String(todaySeatedRes.date || '').split('-').map(Number);
+          const mins = parseTimeToMinutes(todaySeatedRes.time);
+          if (!isNaN(y) && !isNaN(m) && !isNaN(d) && mins !== null) {
+            seatedAnchorMs = Date.UTC(y, m - 1, d, Math.floor(mins / 60), mins % 60) - TAIPEI_UTC_OFFSET_MS;
+          } else {
+            seatedAnchorMs = todaySeatedRes.createdAt ? Date.parse(todaySeatedRes.createdAt) : nowMs;
+          }
+        }
+
+        const withinSeatedWindow =
+          !Number.isFinite(seatedAnchorMs) || (nowMs - seatedAnchorMs < FOUR_HOURS_MS);
+
+        const hasPostSeatingPaidOrder = activeOrders.some(o => {
+          if (!isOrderAlreadyPaid(o)) return false;
+          const paidMs = o.paidAt ? Date.parse(o.paidAt) : NaN;
+          const createdMs = o.createdAt ? Date.parse(o.createdAt) : NaN;
+          const eventMs = Math.max(
+            Number.isFinite(paidMs) ? paidMs : 0,
+            Number.isFinite(createdMs) ? createdMs : 0
+          );
+          return Number.isFinite(seatedAnchorMs) ? eventMs >= seatedAnchorMs : eventMs > 0;
+        });
+
+        if (withinSeatedWindow && !hasPostSeatingPaidOrder) {
+          tb.preservedFor = '';
+          tb.preservedSource = undefined;
+          tb.cleaningStartedAt = null;
+          return;
+        }
+      }
+    }
+
+    // If table was in_use or pending_checkout and has no unpaid active orders (and no active un-checked-out seated hold)
     if (tb.status === 'in_use' || tb.status === 'pending_checkout') {
       tb.status = 'cleaning';
       if (!tb.cleaningStartedAt) {
@@ -278,10 +332,12 @@ export function deriveTableStatuses(
     // 15-min cleaning buffer check: auto-switch to available if no new orders received
     if (tb.status === 'cleaning') {
       let cleaningStartMs = tb.cleaningStartedAt ? new Date(tb.cleaningStartedAt).getTime() : 0;
-      
+
       // If cleaningStartedAt is missing, check latest paid order timestamp as fallback
       if (!cleaningStartMs || isNaN(cleaningStartMs)) {
-        const latestOrder = activeOrders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+        const latestOrder = [...activeOrders].sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )[0];
         if (latestOrder && latestOrder.createdAt) {
           cleaningStartMs = new Date(latestOrder.createdAt).getTime();
         } else {
@@ -300,20 +356,24 @@ export function deriveTableStatuses(
       }
     }
 
-    // Find pending or upcoming reservation for THIS TABLE for TODAY
-    const todayPendingRes = newReservations.find(r => 
-      String(r.tableNumber).trim() === tblId &&
+    // Find pending, confirmed, or upcoming reservation for THIS TABLE for TODAY (supports multi-table "4, 8")
+    const todayPendingRes = newReservations.find(r =>
+      r &&
+      parseTableIds(r.tableNumber).includes(tblId) &&
       (r.status === 'pending' || r.status === 'upcoming' || r.status === 'confirmed') &&
-      r.date.trim() === todayStr
+      String(r.date || '').trim() === todayStr
     );
 
     if (todayPendingRes) {
       tb.status = 'preserved';
       tb.preservedFor = `${todayPendingRes.customerName} (${todayPendingRes.time})`;
+      tb.preservedSource = 'reservation';
     } else {
-      if (tb.status === 'preserved') {
+      // Only auto-clear reservation-driven holds; preserve staff manual floor-plan holds
+      if (tb.status === 'preserved' && tb.preservedSource !== 'manual') {
         tb.status = 'available';
         tb.preservedFor = '';
+        tb.preservedSource = undefined;
       }
     }
   });
@@ -442,5 +502,60 @@ export function isPrintLogFailure(
   );
 }
 
-export * from './types';
-export * from './utils';
+export type * from './types';
+export { POINTS_CONFIG, calculateEarnedPoints, isVipMember } from './types';
+
+export type {
+  Table,
+  CategoryI18nPreset,
+  CategoryPresetEntry,
+  ResolveCategoryNamesOptions,
+  OrderStateSnapshot,
+  CheckoutUpdateOptions,
+  TaipeiTimeComponents,
+  StoreScheduleSlotInput,
+  StoreScheduleSettingsInput,
+  StoreScheduleEvaluation,
+  NormalizedScheduleSlot,
+  TakeoutPickupOptionsConfig,
+  TakeoutPickupTimeOption,
+  TakeoutPickupDayOption,
+  TakeoutPickupOptionsResult,
+  ValidateTakeoutPickupTimeOptions,
+  TakeoutPickupValidationReason,
+  ValidateTakeoutPickupTimeResult,
+} from './utils';
+
+export {
+  getTableCapacity,
+  findOptimalTableCombination,
+  validateReservationCapacityAndHoarding,
+  parseTableIds,
+  isTakeoutTable,
+  formatTableDisplayLabel,
+  isValidTableFormat,
+  getMappedTableId,
+  CATEGORY_I18N_PRESETS,
+  normalizeCategoryId,
+  generateRandomCategoryId,
+  resolveCategoryId,
+  getCategoryPreset,
+  resolveCategoryMultilingualNames,
+  VALID_ORDER_STATUSES,
+  isOrderAlreadyPaid,
+  isKdsOrderCompleted,
+  isOrderStatusTransitionRejected,
+  computeOrderStatusUpdates,
+  computeOrderCheckoutUpdates,
+  computeOrderItemCompletionUpdates,
+  TAIPEI_UTC_OFFSET_MS,
+  getTaipeiTimeComponents,
+  parseClockMinutes,
+  parseTimeToMinutes,
+  normalizePromoCombos,
+  evaluateStoreSchedule,
+  isStoreOpenFromSchedule,
+  formatOperatingHourSlotLabel,
+  getAvailableTakeoutPickupOptions,
+  validateTakeoutPickupTime,
+} from './utils';

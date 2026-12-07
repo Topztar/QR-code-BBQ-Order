@@ -10,7 +10,6 @@ import {
   formatTaiwanDateTime,
   getTaiwanDateString,
   formatLineOrderMessage,
-  sendOrderNotification,
   type ReservationNotificationData,
   type NotificationOptions,
   type OrderNotificationData

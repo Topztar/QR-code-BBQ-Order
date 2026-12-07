@@ -124,9 +124,12 @@ export interface Order {
   isFlagged?: boolean;
   flagReason?: string;
   pickupTime?: string;
+  pickupDate?: string;
   takeoutInfo?: {
     customerName?: string;
     phone?: string;
+    pickupTime?: string;
+    pickupDate?: string;
   };
   rating?: number;
   syncFailed?: boolean;
@@ -179,6 +182,7 @@ export interface TableConfig {
   qrCodeUrl: string;
   status?: TableStatus;
   preservedFor?: string;
+  preservedSource?: 'reservation' | 'manual';
   mergedWith?: string;
   positionX?: number;
   positionY?: number;
@@ -206,6 +210,7 @@ export interface Reservation {
   status: ReservationStatus;
   notes?: string;
   createdAt: string;
+  seatedAt?: string;
   reservationNo?: string;
   source?: 'google_business' | 'direct' | string;
   utm_medium?: string;
@@ -220,6 +225,16 @@ export interface OperatingHourSlot {
   days: number[]; // days of week, 0-6 (0 is Sunday, 6 is Saturday)
   isActive: boolean;
   isReservableOnly?: boolean; // 可預約時段 (營業時間外只開放給已預約顧客)
+}
+
+export interface PromoCombo {
+  id?: string;
+  name?: string;
+  enabled: boolean;
+  requiredQty: number;
+  discountAmount: number;
+  eligibleItemIds?: string[];
+  [key: string]: any;
 }
 
 export interface PrinterConfig {

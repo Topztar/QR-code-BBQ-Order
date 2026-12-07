@@ -3,6 +3,7 @@ import { Order, MenuItem, Category, TableConfig, Reservation, Language } from '.
 import { getLocalizedText } from '../../utils/i18n';
 import { buildKitchenReceipt } from '../../utils/receiptBuilder';
 import { isReservationUpcoming } from '../../context/RestaurantDataContext';
+import { isTakeoutOrder } from '../../utils/orderUtils';
 import {
   Check,
   ChevronDown,
@@ -382,9 +383,7 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = React.memo(({
               ) : (
                 <div className="flex items-center space-x-1.5">
                   <span className="font-bold text-base text-white font-serif">
-                    {order.takeoutInfo ||
-                    String(order.tableNumber || '').includes('外帶') ||
-                    order.tableNumber === 'takeout'
+                    {isTakeoutOrder(order)
                       ? `單號: #${order.id}`
                       : currentLang === 'en'
                         ? `${t('tableLabel')} ${order.tableNumber}`
@@ -482,7 +481,7 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = React.memo(({
                   className="text-[9px] text-white/35 font-bold tracking-wider block font-sans uppercase"
                   title="該桌自首筆點單起算之累計時間"
                 >
-                  {String(order.tableNumber || '').includes('外帶') ? '顧客滯留 Live' : '桌況佔用 Seated'}
+                  {isTakeoutOrder(order) ? '顧客滯留 Live' : '桌況佔用 Seated'}
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 text-[11px] font-black font-mono px-1.5 py-0.5 rounded border mt-0.5 ${occ.style}`}

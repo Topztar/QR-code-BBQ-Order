@@ -48,9 +48,11 @@ service cloud.firestore {
     // ==========================================
     match /orders/{id} {
       allow read: if isStaffOrAdmin();
-      // 🚀 Allow frontend soft-deletes and status updates for cashier terminal (staff custom token required; customer direct writes blocked)
-      allow create: if isStaffOrAdmin();
-      allow update: if isStaffOrAdmin() && request.resource.data.status in ['pending', 'confirmed', 'pending_kitchen_verification', 'preparing', 'delivering', 'served', 'completed', 'unpaid', 'paid', 'cancelled'];
+      // 🛡️ 訂單建立一律由後端原子事務處理；保留授權員工之狀態/軟刪除更新與刪除權限，並鎖死帳務核心欄位禁止前端竄改
+      allow create: if false;
+      allow update: if isStaffOrAdmin()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['total', 'subtotal', 'discount', 'serviceCharge', 'items', 'isPaid', 'paymentStatus'])
+        && request.resource.data.status in ['pending', 'confirmed', 'pending_kitchen_verification', 'preparing', 'delivering', 'completed', 'paid', 'cancelled'];
       allow delete: if isStaffOrAdmin();
     }
 

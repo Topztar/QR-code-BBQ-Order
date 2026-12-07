@@ -384,6 +384,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     handleBulkDeleteOrders,
   } = useManagerCheckout({
     menuItems,
+    promoCombo,
     staffPin,
     onPayOrder,
     onUpdateOrderItems,
@@ -551,32 +552,30 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       {/* ==================== TAB 1: OPERATIONAL ANALYTICS ==================== */}
       {activeSubTab === 'stats' && (
         <ErrorBoundary fallbackTitle="營運數據模組異常" fallbackMessage="圖表模組發生錯誤，但其他營業功能仍可正常使用。">
-          <Suspense fallback={<TabSuspenseFallback />}>
-            <ManagerStatsTab
-              currentLang={currentLang}
-              analytics={effectiveAnalytics}
-              takeoutStatus={takeoutStatus}
-              chartCategoryData={chartCategoryData}
-              chartHourlyData={chartHourlyData}
-              printLogs={printLogs}
-              fetchPrintLogs={fetchPrintLogs}
-              handleExportLast30DaysOrdersCSV={handleExportLast30DaysOrdersCSV}
-              csvExportSuccess={csvExportSuccess}
-              csvExportError={csvExportError}
-              menuItems={menuItems}
-              localPopularIds={localPopularIds}
-              setLocalPopularIds={setLocalPopularIds}
-              showClearAllPopularConfirm={showClearAllPopularConfirm}
-              setShowClearAllPopularConfirm={setShowClearAllPopularConfirm}
-              popularItemToRemoveId={popularItemToRemoveId}
-              setPopularItemToRemoveId={setPopularItemToRemoveId}
-              popularSaveStatus={popularSaveStatus}
-              setPopularSaveStatus={setPopularSaveStatus}
-              isSavingPopular={isSavingPopular}
-              setIsSavingPopular={setIsSavingPopular}
-              onUpdatePopularItemIds={onUpdatePopularItemIds}
-            />
-          </Suspense>
+          <ManagerStatsTab
+            currentLang={currentLang}
+            analytics={effectiveAnalytics}
+            takeoutStatus={takeoutStatus}
+            chartCategoryData={chartCategoryData}
+            chartHourlyData={chartHourlyData}
+            printLogs={printLogs}
+            fetchPrintLogs={fetchPrintLogs}
+            handleExportLast30DaysOrdersCSV={handleExportLast30DaysOrdersCSV}
+            csvExportSuccess={csvExportSuccess}
+            csvExportError={csvExportError}
+            menuItems={menuItems}
+            localPopularIds={localPopularIds}
+            setLocalPopularIds={setLocalPopularIds}
+            showClearAllPopularConfirm={showClearAllPopularConfirm}
+            setShowClearAllPopularConfirm={setShowClearAllPopularConfirm}
+            popularItemToRemoveId={popularItemToRemoveId}
+            setPopularItemToRemoveId={setPopularItemToRemoveId}
+            popularSaveStatus={popularSaveStatus}
+            setPopularSaveStatus={setPopularSaveStatus}
+            isSavingPopular={isSavingPopular}
+            setIsSavingPopular={setIsSavingPopular}
+            onUpdatePopularItemIds={onUpdatePopularItemIds}
+          />
         </ErrorBoundary>
       )}
 
@@ -620,196 +619,206 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       {/* ==================== TAB 2: ACCOUNTING LOG CHART & SINGLE DRILLDOWN ==================== */}
       {activeSubTab === 'orders' && (
         <ErrorBoundary fallbackTitle="帳務明細模組異常" fallbackMessage="明細載入發生錯誤，請重新整理或聯繫管理員。">
-          <Suspense fallback={<TabSuspenseFallback />}>
-            <ManagerOrdersTab
-              setShowBulkDeleteOrdersModal={setShowBulkDeleteOrdersModal}
-              handleExportOrdersReport={handleExportOrdersReport}
-              dateRangeFilter={dateRangeFilter}
-              setDateRangeFilter={setDateRangeFilter}
-              orderQueryStartDate={orderQueryStartDate}
-              setOrderQueryStartDate={setOrderQueryStartDate}
-              orderQueryEndDate={orderQueryEndDate}
-              setOrderQueryEndDate={setOrderQueryEndDate}
-              orderQueryKeyword={orderQueryKeyword}
-              setOrderQueryKeyword={setOrderQueryKeyword}
-              orderQueryStatus={orderQueryStatus}
-              setOrderQueryStatus={setOrderQueryStatus}
-              filteredStats={filteredStats}
-              filteredOrders={filteredOrders}
-              setSelectedOrder={setSelectedOrder}
-            />
-          </Suspense>
+          <ManagerOrdersTab
+            setShowBulkDeleteOrdersModal={setShowBulkDeleteOrdersModal}
+            handleExportOrdersReport={handleExportOrdersReport}
+            dateRangeFilter={dateRangeFilter}
+            setDateRangeFilter={setDateRangeFilter}
+            orderQueryStartDate={orderQueryStartDate}
+            setOrderQueryStartDate={setOrderQueryStartDate}
+            orderQueryEndDate={orderQueryEndDate}
+            setOrderQueryEndDate={setOrderQueryEndDate}
+            orderQueryKeyword={orderQueryKeyword}
+            setOrderQueryKeyword={setOrderQueryKeyword}
+            orderQueryStatus={orderQueryStatus}
+            setOrderQueryStatus={setOrderQueryStatus}
+            filteredStats={filteredStats}
+            filteredOrders={filteredOrders}
+            setSelectedOrder={setSelectedOrder}
+          />
         </ErrorBoundary>
       )}
 
       {/* ==================== TAB 3: INVENTORY LEDGER (進銷存) ==================== */}
       {activeSubTab === 'inventory' && (
-        <ManagerInventoryTab
-          analytics={analytics}
-          ingredients={ingredients}
-          menuItems={menuItems}
-          handleRestockClick={handleRestockClick}
-          handleManualAdjustStock={handleManualAdjustStock}
-          handleAddNewIngredient={handleAddNewIngredient}
-          recipeCompositionMap={recipeCompositionMap}
-          handleExportInventoryReport={handleExportInventoryReport}
-          dbInventoryLogs={dbInventoryLogs}
-        />
+        <ErrorBoundary fallbackTitle="進銷存模組異常" fallbackMessage="庫存與耗損模組發生錯誤，不影響其他營業分頁運作。">
+          <ManagerInventoryTab
+            analytics={analytics}
+            ingredients={ingredients}
+            menuItems={menuItems}
+            handleRestockClick={handleRestockClick}
+            handleManualAdjustStock={handleManualAdjustStock}
+            handleAddNewIngredient={handleAddNewIngredient}
+            recipeCompositionMap={recipeCompositionMap}
+            handleExportInventoryReport={handleExportInventoryReport}
+            dbInventoryLogs={dbInventoryLogs}
+          />
+        </ErrorBoundary>
       )}
 
       {/* ==================== TAB 4: MENU ITEMS MANAGER ==================== */}
       {activeSubTab === 'menu' && (
         <ErrorBoundary fallbackTitle="菜單編輯模組異常" fallbackMessage="菜單編輯器載入失敗，不影響前台出餐運作。">
-          <Suspense fallback={<TabSuspenseFallback />}>
-            <ManagerMenuTab
-              currentLang={currentLang}
-              menuItems={menuItems}
-              categories={categories}
-              triggerAddMenuItemMode={triggerAddMenuItemMode}
-              triggerEditMenuItemMode={triggerEditMenuItemMode}
-              onToggleMenuItemAvailability={onToggleMenuItemAvailability}
-              onDeleteMenuItem={onDeleteMenuItem}
-              onReorderMenuItems={onReorderMenuItems}
-              triggerAddCatMode={triggerAddCatMode}
-              triggerEditCatMode={triggerEditCatMode}
-              onAddCategory={onAddCategory}
-              onEditCategory={onEditCategory}
-              onDeleteCategory={onDeleteCategory}
-              onReorderCategories={onReorderCategories}
-            />
-          </Suspense>
+          <ManagerMenuTab
+            currentLang={currentLang}
+            menuItems={menuItems}
+            categories={categories}
+            triggerAddMenuItemMode={triggerAddMenuItemMode}
+            triggerEditMenuItemMode={triggerEditMenuItemMode}
+            onToggleMenuItemAvailability={onToggleMenuItemAvailability}
+            onDeleteMenuItem={onDeleteMenuItem}
+            onReorderMenuItems={onReorderMenuItems}
+            triggerAddCatMode={triggerAddCatMode}
+            triggerEditCatMode={triggerEditCatMode}
+            onAddCategory={onAddCategory}
+            onEditCategory={onEditCategory}
+            onDeleteCategory={onDeleteCategory}
+            onReorderCategories={onReorderCategories}
+          />
         </ErrorBoundary>
       )}
 
       {/* ==================== TAB 5: MEMBERS, ACCESS PRIVILEGE AND PIN ==================== */}
       {activeSubTab === 'members' && (
-        <ManagerMembersTab
-          membersList={membersList}
-          setAddMemberModalOpen={setAddMemberModalOpen}
-          handleAdjustPoints={handleAdjustPoints}
-          handleDeleteMember={handleDeleteMember}
-          minSpend={minSpend}
-          onUpdateMinSpend={onUpdateMinSpend}
-          memberPointsRatio={memberPointsRatio}
-          memberVipThreshold={memberVipThreshold}
-          memberVipDiscountRate={memberVipDiscountRate}
-          memberEnablePointsDiscount={memberEnablePointsDiscount}
-          memberPointsRedeemRate={memberPointsRedeemRate}
-          memberRewards={memberRewards}
-          onUpdateMemberConfig={onUpdateMemberConfig}
-          menuItems={menuItems}
-          customerNotice={customerNotice}
-          onUpdateCustomerNotice={onUpdateCustomerNotice}
-          operatingHours={operatingHours}
-          restDays={restDays}
-          onUpdateOperatingHours={onUpdateOperatingHours}
-          tables={tables}
-          selectedQrPreviewId={selectedQrPreviewId}
-          setSelectedQrPreviewId={setSelectedQrPreviewId}
-          setTableError={setTableError}
-          setTableSuccess={setTableSuccess}
-          copiedTableId={copiedTableId}
-          setCopiedTableId={setCopiedTableId}
-        />
+        <ErrorBoundary fallbackTitle="會員與系統設定模組異常" fallbackMessage="會員或系統設定載入發生錯誤，請切換分頁或重新整理。">
+          <ManagerMembersTab
+            membersList={membersList}
+            setAddMemberModalOpen={setAddMemberModalOpen}
+            handleAdjustPoints={handleAdjustPoints}
+            handleDeleteMember={handleDeleteMember}
+            minSpend={minSpend}
+            onUpdateMinSpend={onUpdateMinSpend}
+            memberPointsRatio={memberPointsRatio}
+            memberVipThreshold={memberVipThreshold}
+            memberVipDiscountRate={memberVipDiscountRate}
+            memberEnablePointsDiscount={memberEnablePointsDiscount}
+            memberPointsRedeemRate={memberPointsRedeemRate}
+            memberRewards={memberRewards}
+            onUpdateMemberConfig={onUpdateMemberConfig}
+            menuItems={menuItems}
+            customerNotice={customerNotice}
+            onUpdateCustomerNotice={onUpdateCustomerNotice}
+            operatingHours={operatingHours}
+            restDays={restDays}
+            onUpdateOperatingHours={onUpdateOperatingHours}
+            tables={tables}
+            selectedQrPreviewId={selectedQrPreviewId}
+            setSelectedQrPreviewId={setSelectedQrPreviewId}
+            setTableError={setTableError}
+            setTableSuccess={setTableSuccess}
+            copiedTableId={copiedTableId}
+            setCopiedTableId={setCopiedTableId}
+          />
+        </ErrorBoundary>
       )}
 
 
       {/* ==================== SCREEN SUBTAB: PRINTER SETTINGS ==================== */}
       {activeSubTab === 'printer' && (
-        <ManagerPrinterTab
-          printerSaveSuccess={printerSaveSuccess}
-          posBridgeStatus={posBridgeStatus}
-          checkBridgeStatus={checkBridgeStatus}
-          posBridgeUrl={posBridgeUrl}
-          setPosBridgeUrl={setPosBridgeUrl}
-          billPrinter={billPrinter}
-          setBillPrinter={setBillPrinter}
-          kitchenPrinter={kitchenPrinter}
-          setKitchenPrinter={setKitchenPrinter}
-          posBridgeTesting={posBridgeTesting}
-          handleTestBridgeOpenDrawer={handleTestBridgeOpenDrawer}
-          handleTestBridgePrintLPT1={handleTestBridgePrintLPT1}
-          posBridgeTestResult={posBridgeTestResult}
-          onPrintTestPage={onPrintTestPage}
-          setPrintConfirmData={setPrintConfirmData}
-          handleManualOpenDrawer={handleManualOpenDrawer}
-          handleSavePrinters={handleSavePrinters}
-          printLogs={printLogs}
-          fetchPrintLogs={fetchPrintLogs}
-          setConfirmActionModal={setConfirmActionModal}
-        />
+        <ErrorBoundary fallbackTitle="印表機硬體模組異常" fallbackMessage="印表機設定介面發生錯誤，不影響收銀與出單流程。">
+          <ManagerPrinterTab
+            printerSaveSuccess={printerSaveSuccess}
+            posBridgeStatus={posBridgeStatus}
+            checkBridgeStatus={checkBridgeStatus}
+            posBridgeUrl={posBridgeUrl}
+            setPosBridgeUrl={setPosBridgeUrl}
+            billPrinter={billPrinter}
+            setBillPrinter={setBillPrinter}
+            kitchenPrinter={kitchenPrinter}
+            setKitchenPrinter={setKitchenPrinter}
+            posBridgeTesting={posBridgeTesting}
+            handleTestBridgeOpenDrawer={handleTestBridgeOpenDrawer}
+            handleTestBridgePrintLPT1={handleTestBridgePrintLPT1}
+            posBridgeTestResult={posBridgeTestResult}
+            onPrintTestPage={onPrintTestPage}
+            setPrintConfirmData={setPrintConfirmData}
+            handleManualOpenDrawer={handleManualOpenDrawer}
+            handleSavePrinters={handleSavePrinters}
+            printLogs={printLogs}
+            fetchPrintLogs={fetchPrintLogs}
+            setConfirmActionModal={setConfirmActionModal}
+          />
+        </ErrorBoundary>
       )}
 
       {/* ==================== SCREEN SUBTAB: MENU OPTION RULES MANAGER ==================== */}
       {activeSubTab === 'options' && (
-        <ManagerOptionRulesTab
-          newRuleName={newRuleName}
-          setNewRuleName={setNewRuleName}
-          newRuleCategory={newRuleCategory}
-          setNewRuleCategory={setNewRuleCategory}
-          newRulePrice={newRulePrice}
-          setNewRulePrice={(p: string | number) => setNewRulePrice(p === '' ? '' : Number(p))}
-          handleAddGlobalRule={handleAddGlobalRule}
-          globalRules={globalRules}
-          handleDeleteGlobalRule={handleDeleteGlobalRule}
-          tempPromoCombos={stagingPromoCombos}
-          setTempPromoCombos={setStagingPromoCombos}
-          deleteConfirmComboId={deleteConfirmComboId}
-          setDeleteConfirmComboId={setDeleteConfirmComboId}
-          menuItems={menuItems}
-          categories={categories}
-          addComboToMenuId={addComboToMenuId}
-          setAddComboToMenuId={setAddComboToMenuId}
-          addComboPrice={addComboPrice}
-          setAddComboPrice={setAddComboPrice}
-          addComboCategory={addComboCategory}
-          setAddComboCategory={setAddComboCategory}
-          addComboDesc={addComboDesc}
-          setAddComboDesc={setAddComboDesc}
-          handleCreateComboMenuItem={handleCreateComboMenuItem}
-          promoComboSaveSuccess={promoComboSaveSuccess}
-          setPromoComboSaveSuccess={setPromoComboSaveSuccess}
-          promoComboSaveError={promoComboSaveError}
-          setPromoComboSaveError={setPromoComboSaveError}
-          promoCombo={promoCombo}
-          handleSavePromoCombo={handleSavePromoCombo}
-        />
+        <ErrorBoundary fallbackTitle="客製選項規則模組異常" fallbackMessage="客製選項與促銷設定載入異常，請重新整理。">
+          <ManagerOptionRulesTab
+            newRuleName={newRuleName}
+            setNewRuleName={setNewRuleName}
+            newRuleCategory={newRuleCategory}
+            setNewRuleCategory={setNewRuleCategory}
+            newRulePrice={newRulePrice}
+            setNewRulePrice={(p: string | number) => setNewRulePrice(p === '' ? '' : Number(p))}
+            handleAddGlobalRule={handleAddGlobalRule}
+            globalRules={globalRules}
+            handleDeleteGlobalRule={handleDeleteGlobalRule}
+            tempPromoCombos={stagingPromoCombos}
+            setTempPromoCombos={setStagingPromoCombos}
+            deleteConfirmComboId={deleteConfirmComboId}
+            setDeleteConfirmComboId={setDeleteConfirmComboId}
+            menuItems={menuItems}
+            categories={categories}
+            addComboToMenuId={addComboToMenuId}
+            setAddComboToMenuId={setAddComboToMenuId}
+            addComboPrice={addComboPrice}
+            setAddComboPrice={setAddComboPrice}
+            addComboCategory={addComboCategory}
+            setAddComboCategory={setAddComboCategory}
+            addComboDesc={addComboDesc}
+            setAddComboDesc={setAddComboDesc}
+            handleCreateComboMenuItem={handleCreateComboMenuItem}
+            promoComboSaveSuccess={promoComboSaveSuccess}
+            setPromoComboSaveSuccess={setPromoComboSaveSuccess}
+            promoComboSaveError={promoComboSaveError}
+            setPromoComboSaveError={setPromoComboSaveError}
+            promoCombo={promoCombo}
+            handleSavePromoCombo={handleSavePromoCombo}
+          />
+        </ErrorBoundary>
       )}
 
       {/* ==================== SCREEN SUBTAB: NOTIFICATIONS MANAGER ==================== */}
       {activeSubTab === 'notifications' && (
-        <ManagerNotificationsTab />
+        <ErrorBoundary fallbackTitle="預約通知設定模組異常" fallbackMessage="通知設定模組發生錯誤，不影響接單與出餐。">
+          <ManagerNotificationsTab />
+        </ErrorBoundary>
       )}
 
       {/* ==================== SCREEN SUBTAB: EOD DAILY CHECKOUT ==================== */}
       {activeSubTab === 'eod' && (
-        <ManagerEodTab
-          orders={orders}
-          ingredients={ingredients}
-          menuItems={menuItems}
-          eodSelectedDate={eodSelectedDate}
-          setEodSelectedDate={setEodSelectedDate}
-          recipeCompositionMap={recipeCompositionMap}
-          billPrinter={billPrinter}
-          posBridgeUrl={posBridgeUrl}
-          printerIp={printerIp}
-          onRestock={onRestock}
-          fetchInventoryLogs={fetchInventoryLogs}
-          onPayOrder={onPayOrder}
-          setPrintConfirmData={setPrintConfirmData}
-          onStaffLogout={onStaffLogout}
-        />
+        <ErrorBoundary fallbackTitle="每日關帳結算模組異常" fallbackMessage="關帳結算模組載入發生異常，請重新整理後重試。">
+          <ManagerEodTab
+            orders={orders}
+            ingredients={ingredients}
+            menuItems={menuItems}
+            eodSelectedDate={eodSelectedDate}
+            setEodSelectedDate={setEodSelectedDate}
+            recipeCompositionMap={recipeCompositionMap}
+            billPrinter={billPrinter}
+            posBridgeUrl={posBridgeUrl}
+            printerIp={printerIp}
+            onRestock={onRestock}
+            fetchInventoryLogs={fetchInventoryLogs}
+            onPayOrder={onPayOrder}
+            setPrintConfirmData={setPrintConfirmData}
+            onStaffLogout={onStaffLogout}
+          />
+        </ErrorBoundary>
       )}
 
       {/* ==================== SCREEN SUBTAB: FAST ORDER TERMINAL ==================== */}
       {activeSubTab === 'terminal' && (
-        <ManagerTerminalTab
-          currentLang={currentLang}
-          menuItems={menuItems}
-          categories={categories}
-          tables={tables}
-          onPlaceOrder={onPlaceOrder}
-        />
+        <ErrorBoundary fallbackTitle="快速點單終端模組異常" fallbackMessage="快速點單終端發生錯誤，請切換分頁或重新整理。">
+          <ManagerTerminalTab
+            currentLang={currentLang}
+            menuItems={menuItems}
+            categories={categories}
+            tables={tables}
+            onPlaceOrder={onPlaceOrder}
+          />
+        </ErrorBoundary>
       )}
       </Suspense>
       </ChunkErrorBoundary>

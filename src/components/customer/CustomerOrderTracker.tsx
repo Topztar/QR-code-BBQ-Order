@@ -3,7 +3,7 @@ import { Order, MenuItem, Category, Language } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import { apiFetch } from '../../lib/api';
 import { Clock, Check, Star, Sparkles, Flame, ShoppingCart } from 'lucide-react';
-import { orderCalculationService } from '@sabay/shared';
+import { orderCalculationService, isTakeoutTable } from '@sabay/shared';
 import { parseSafeDate } from '../../utils/dateUtils';
 
 const statusColors: Record<string, string> = {
@@ -190,9 +190,7 @@ export const CustomerOrderTracker: React.FC<CustomerOrderTrackerProps> = ({
                                 </span>
                                 <span className="text-xs text-white/40 pl-2">
                                   {order.createdAt ? parseSafeDate(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A'} ·{' '}
-                                  {order.takeoutInfo ||
-                                  String(order.tableNumber || '').includes('外帶') ||
-                                  order.tableNumber === 'takeout'
+                                  {order.takeoutInfo || isTakeoutTable(order.tableNumber)
                                     ? `單號: #${order.id}`
                                     : `${
                                         currentLang === 'vi'
@@ -581,9 +579,7 @@ export const CustomerOrderTracker: React.FC<CustomerOrderTrackerProps> = ({
                                   ? pastOrder.createdAt.split('T')[0]
                                   : pastOrder.createdAt}{' '}
                                 •{' '}
-                                {pastOrder.takeoutInfo ||
-                                String(pastOrder.tableNumber || '').includes('外帶') ||
-                                pastOrder.tableNumber === 'takeout'
+                                {pastOrder.takeoutInfo || isTakeoutTable(pastOrder.tableNumber)
                                   ? `單號: #${pastOrder.id}`
                                   : `${currentLang === 'vi' ? 'Bàn' : '桌號'}: ${pastOrder.tableNumber} ${
                                       currentLang === 'vi' ? '' : '桌'

@@ -61,8 +61,9 @@ describe('Admin Auth Infinite Loop Prevention Test Suite', () => {
       const res = await apiFetch('/api/menu/dish-1', { method: 'DELETE' });
       expect(res.status).toBe(403);
 
-      // Verify token is PRESERVED to prevent infinite loop
-      expect(localStorage.getItem('sabay_jwt_token')).toBe('valid-staff-token');
+      // Verify token is PRESERVED in sessionStorage (and never leaked to localStorage) to prevent infinite loop
+      expect(sessionStorage.getItem('sabay_jwt_token')).toBe('valid-staff-token');
+      expect(localStorage.getItem('sabay_jwt_token')).toBeNull();
       expect(sessionAuth.isAuthenticated()).toBe(true);
 
       // Verify sabay_auth_expired was NOT emitted

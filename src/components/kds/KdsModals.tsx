@@ -2,6 +2,7 @@ import React from 'react';
 import { Order, Language } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import { buildKitchenReceipt } from '../../utils/receiptBuilder';
+import { isTakeoutOrder } from '../../utils/orderUtils';
 import {
   AlertTriangle,
   Clock,
@@ -66,9 +67,7 @@ export const KdsQuickViewModal: React.FC<KdsQuickViewModalProps> = ({
               #{quickViewOrder.id}
             </span>
             <h3 className="text-lg font-bold text-white font-sans">
-              {quickViewOrder.takeoutInfo ||
-              String(quickViewOrder.tableNumber || '').includes('外帶') ||
-              quickViewOrder.tableNumber === 'takeout'
+              {isTakeoutOrder(quickViewOrder)
                 ? `單號: #${quickViewOrder.id}`
                 : `${quickViewOrder.tableNumber} 桌`}{' '}
               餐點明細 (KDS Quick View)
@@ -123,7 +122,7 @@ export const KdsQuickViewModal: React.FC<KdsQuickViewModalProps> = ({
               <div className="col-span-2 bg-sky-500/5 border border-sky-500/15 p-3 rounded-lg text-left text-xs font-mono">
                 <p className="text-sky-400 font-bold text-[10px] uppercase tracking-wider flex items-center gap-1.5">
                   <Timer size={12} className="text-sky-450" />
-                  {String(quickViewOrder.tableNumber || '').includes('外帶')
+                  {isTakeoutOrder(quickViewOrder)
                     ? '顧客滯留總時間 Guest Wait Session'
                     : '桌況佔用總時間 Table Occupancy'}
                 </p>

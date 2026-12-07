@@ -1,9 +1,14 @@
 import express from 'express';
 import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
-import { VALID_ORDER_STATUSES, isTakeoutTable, type OrderStatus } from '@sabay/shared';
+import {
+  VALID_ORDER_STATUSES,
+  isTakeoutTable,
+  validateTakeoutPickupTime,
+  type OrderStatus,
+} from '@sabay/shared';
 import { isStoreOpenFromData, createGetCachedSettings } from '../helpers';
-import { hashPin } from '../auth';
+import { hashPin, safeConstantTimeEqual, verifyStaffToken } from '../auth';
 import {
   sanitizeString,
   validateOrderPayload,
@@ -139,6 +144,9 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
   });
 
   // 6. Submit Order
+  const PUBLIC_ORDER_SOURCES = new Set(['direct', 'google_business', 'qr', 'online_order']);
+  const ACTIVE_RESERVATION_STATUSES = new Set(['pending', 'confirmed', 'upcoming', 'seated']);
+
   post('/orders', requireAppCheck, orderRateLimiter, async (req, res) => {
     const validation = validateOrderPayload(req.body);
     if (!validation.isValid || !validation.sanitizedData) {
@@ -148,15 +156,77 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
     const clientSubmittedTotal = extractClientSubmittedTotal(req.body);
 
     try {
+      // Check optional staff auth for privileged order sources (e.g. POS)
+      let isStaffRequest = false;
+      const authHeader = req?.headers?.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        const token = authHeader.split('Bearer ')[1]?.trim();
+        if (token) {
+          const check = await verifyStaffToken(db, token);
+          if (check.valid) isStaffRequest = true;
+        }
+      }
+
+      if (!isStaffRequest) {
+        if (orderData.source === 'pos') {
+          return res.status(403).json({ error: '未授權存取：POS 訂單來源僅限已授權員工使用' });
+        }
+        if (!PUBLIC_ORDER_SOURCES.has(orderData.source)) {
+          orderData.source = 'direct';
+        }
+      }
+
       const sysData = await getCachedSettings();
       const isTakeoutOrder = Boolean(orderData.takeoutInfo || isTakeoutTable(String(orderData.tableNumber || '')));
-      const isReservationOrder = Boolean(orderData.reservationNo || orderData.reservationDate);
 
-      if (sysData?.liveServicePaused && !isReservationOrder) {
+      // Strictly verify reservationNo against Firestore reservations before granting closed-hours / pause exemptions
+      let isVerifiedReservationOrder = false;
+      if (orderData.reservationNo) {
+        const resNo = String(orderData.reservationNo).trim();
+        let matchedData: any = null;
+        const byFieldSnap = await db
+          .collection('reservations')
+          .where('reservationNo', '==', resNo)
+          .limit(1)
+          .get();
+        if (!byFieldSnap.empty) {
+          matchedData = byFieldSnap.docs[0].data();
+        } else {
+          const directSnap = await db.collection('reservations').doc(resNo).get();
+          if (directSnap.exists) {
+            matchedData = directSnap.data();
+          }
+        }
+        if (matchedData && ACTIVE_RESERVATION_STATUSES.has(String(matchedData.status || ''))) {
+          isVerifiedReservationOrder = true;
+        }
+      }
+
+      if (sysData?.liveServicePaused && !isVerifiedReservationOrder) {
         return res.status(503).json({ error: 'PAUSED:廚房目前暫停接單中，請稍候再試或洽現場服務人員。' });
       }
 
-      if (!isReservationOrder && !isTakeoutOrder && !isStoreOpenFromData(sysData)) {
+      // Enforce SSOT operating-hours pickup time validation whenever a scheduled pickup time is supplied
+      const pickupTimeToValidate = orderData.takeoutInfo?.pickupTime || orderData.pickupTime;
+      if (pickupTimeToValidate) {
+        const pickupDateToValidate = orderData.takeoutInfo?.pickupDate || orderData.pickupDate;
+        const pickupValidation = validateTakeoutPickupTime(sysData, pickupTimeToValidate, {
+          pickupDate: pickupDateToValidate,
+        });
+        if (!pickupValidation.isValid) {
+          return res.status(400).json({
+            error: pickupValidation.error || '預計取餐時間不在營業時段內，請重新選擇有效取餐時段',
+          });
+        }
+        if (pickupValidation.resolvedDate && !orderData.pickupDate) {
+          orderData.pickupDate = pickupValidation.resolvedDate;
+          if (orderData.takeoutInfo && !orderData.takeoutInfo.pickupDate) {
+            orderData.takeoutInfo.pickupDate = pickupValidation.resolvedDate;
+          }
+        }
+      }
+
+      if (!isVerifiedReservationOrder && !isTakeoutOrder && !isStoreOpenFromData(sysData)) {
         return res.status(400).json({
           error: 'CLOSED:目前非廚房接單供餐時間（廚房接單時段依排程設定，門市實體營業時間請參閱公告），系統暫不開放下單點餐！',
         });
@@ -244,7 +314,8 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
     const id = req.params.id as string;
     const sanitizedInput = sanitizeOrderItemsUpdateInput(req.body);
     try {
-      const updated = await updateOrderItemsTransaction(db, id, sanitizedInput);
+      const sysData = await getCachedSettings();
+      const updated = await updateOrderItemsTransaction(db, id, sanitizedInput, sysData);
       return res.json(updated);
     } catch (error: any) {
       if (error?.message?.startsWith('CONCURRENCY_CONFLICT:')) {
@@ -475,7 +546,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
 
       const credsDoc = await db.collection('secrets').doc('credentials').get();
       const storedHash = credsDoc.data()?.staffPinHash;
-      if (!storedHash || hashPin(staffPin) !== storedHash) {
+      if (!storedHash || !safeConstantTimeEqual(hashPin(staffPin), storedHash)) {
         return res.status(401).json({ error: 'Invalid staff PIN' });
       }
 
@@ -486,7 +557,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
     }
   });
 
-  // 15. Rate Order
+  // 15. Rate Order (One-time rating + 24h window guard against unauthenticated IDOR overwrites)
   put('/orders/:id/rate', ratingRateLimiter, async (req, res) => {
     const id = req.params.id as string;
     const validation = validateRatingPayload(req.body);
@@ -495,7 +566,26 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
     }
     const { rating, feedback } = validation.sanitizedData;
     try {
-      await db.collection('orders').doc(id).update({ rating, feedback });
+      const orderRef = db.collection('orders').doc(id);
+      const outcome = await db.runTransaction(async (t) => {
+        const orderSnap = await t.get(orderRef);
+        if (!orderSnap.exists) return { status: 404 as const, error: '找不到該訂單' };
+        const existing = orderSnap.data() || {};
+        if (existing.rating !== undefined && existing.rating !== null) {
+          return { status: 409 as const, error: '此訂單已完成評價，無法重複修改' };
+        }
+        if (existing.createdAt) {
+          const createdMs = Date.parse(existing.createdAt);
+          if (Number.isFinite(createdMs) && Date.now() - createdMs > 24 * 60 * 60 * 1000) {
+            return { status: 403 as const, error: '超過評價期限（訂單建立後 24 小時內），無法送出評價' };
+          }
+        }
+        t.update(orderRef, { rating, feedback, ratedAt: new Date().toISOString() });
+        return { status: 200 as const };
+      });
+      if (outcome.status !== 200) {
+        return res.status(outcome.status).json({ error: outcome.error });
+      }
       return res.json({ success: true });
     } catch (error) {
       return res.status(500).send(error);

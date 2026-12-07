@@ -1,8 +1,9 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Reservation, TableConfig } from '../types';
-import { calculateReservationAvailability, autoSelectOptimalTables } from '../utils/reservationValidator';
+import { calculateReservationAvailability, autoSelectOptimalTables, validateTableMonopoly } from '../utils/reservationValidator';
 import { sanitizePhoneDigits, isValidTaiwanPhone, TAIWAN_PHONE_ERROR_MSG } from '../utils/phoneValidator';
 import { generateReservationNo } from '../components/manager/ManagerDashboardUtils';
+import { parseTableIds } from '@sabay/shared';
 
 export const useReservationForm = ({
   isOpen,
@@ -32,15 +33,19 @@ export const useReservationForm = ({
   const [copiedLinkNotice, setCopiedLinkNotice] = useState(false);
   const [resError, setResError] = useState<string | null>(null);
   const [resSuccess, setResSuccess] = useState<string | null>(null);
+  const [isManualTableSelection, setIsManualTableSelection] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
+      setIsManualTableSelection(false);
+      setIsSubmitting(false);
       if (editingResObj) {
         setResNameInput(editingResObj.customerName);
         setResPhoneInput(editingResObj.phone);
         setResPhoneError(false);
         setResGuestsInput(editingResObj.guestCount);
-        setResTableInputs(editingResObj.tableNumber ? editingResObj.tableNumber.split(', ') : []);
+        setResTableInputs(parseTableIds(editingResObj.tableNumber));
         setResDateInput(editingResObj.date);
         setResTimeInput(editingResObj.time);
         setResNotesInput(editingResObj.notes || '');
@@ -79,13 +84,14 @@ export const useReservationForm = ({
   }, [tables, resTableInputs]);
 
   useEffect(() => {
-    if (!isOpen || !resDateInput || !resTimeInput || tables.length === 0 || editingResObj) return;
+    if (!isOpen || !resDateInput || !resTimeInput || tables.length === 0 || editingResObj || isManualTableSelection) return;
     const selected = autoSelectOptimalTables(managerResAvailability.availableTables, resGuestsInput);
     setResTableInputs(selected);
-  }, [resGuestsInput, resDateInput, resTimeInput, tables, isOpen, editingResObj, managerResAvailability.availableTables]);
+  }, [resGuestsInput, resDateInput, resTimeInput, tables, isOpen, editingResObj, isManualTableSelection, managerResAvailability.availableTables]);
 
   const handleReservationSaveSubmit = async (e: React.FormEvent, onSuccess: () => void) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setResError(null);
     setResSuccess(null);
 
@@ -108,46 +114,64 @@ export const useReservationForm = ({
       return;
     }
 
-    if (editingResObj) {
-      if (onEditReservation) {
-        const r = await onEditReservation(editingResObj.id, {
-          customerName: resNameInput.trim(),
-          phone: sanitizedPhone,
-          date: resDateInput,
-          time: resTimeInput,
-          guestCount: resGuestsInput,
-          tableNumber: resTableInputs.join(', '),
-          notes: resNotesInput.trim(),
-          status: editingResObj.status
-        });
-        if (r.success) {
-          setResSuccess('訂位資料更新成功！');
-          setTimeout(onSuccess, 1200);
-        } else {
-          setResError(r.error || '更新失敗 (Failed to update)');
+    const selectedTableObjs = tables.filter(t => resTableInputs.includes(t.id));
+    if (selectedTableObjs.length > 0) {
+      const monopolyCheck = validateTableMonopoly(selectedTableObjs, resGuestsInput);
+      if (!monopolyCheck.valid) {
+        setResError(monopolyCheck.error || '所選桌位違反防獨占規則');
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
+    try {
+      if (editingResObj) {
+        if (onEditReservation) {
+          const finalResNo = resNoInput.trim() || editingResObj.reservationNo || undefined;
+          const r = await onEditReservation(editingResObj.id, {
+            ...(finalResNo ? { reservationNo: finalResNo } : {}),
+            customerName: resNameInput.trim(),
+            phone: sanitizedPhone,
+            date: resDateInput,
+            time: resTimeInput,
+            guestCount: resGuestsInput,
+            tableNumber: resTableInputs.join(', '),
+            notes: resNotesInput.trim(),
+            status: editingResObj.status,
+            isStaffOverride: true,
+          });
+          if (r.success) {
+            setResSuccess('訂位資料更新成功！');
+            setTimeout(onSuccess, 1200);
+          } else {
+            setResError(r.error || '更新失敗 (Failed to update)');
+          }
+        }
+      } else {
+        if (onAddReservation) {
+          const finalResNo = resNoInput.trim() || generateReservationNo(resDateInput, reservations);
+          const r = await onAddReservation({
+            reservationNo: finalResNo,
+            customerName: resNameInput.trim(),
+            phone: sanitizedPhone,
+            date: resDateInput,
+            time: resTimeInput,
+            guestCount: resGuestsInput,
+            tableNumber: resTableInputs.join(', '),
+            status: 'confirmed',
+            notes: resNotesInput.trim(),
+            isStaffOverride: true,
+          });
+          if (r.success) {
+            setResSuccess('訂位新增成功！');
+            setTimeout(onSuccess, 1200);
+          } else {
+            setResError(r.error || '新增失敗 (Failed to add reservation)');
+          }
         }
       }
-    } else {
-      if (onAddReservation) {
-        const finalResNo = resNoInput.trim() || generateReservationNo(resDateInput, reservations);
-        const r = await onAddReservation({
-          reservationNo: finalResNo,
-          customerName: resNameInput.trim(),
-          phone: sanitizedPhone,
-          date: resDateInput,
-          time: resTimeInput,
-          guestCount: resGuestsInput,
-          tableNumber: resTableInputs.join(', '),
-          status: 'confirmed',
-          notes: resNotesInput.trim()
-        });
-        if (r.success) {
-          setResSuccess('訂位新增成功！');
-          setTimeout(onSuccess, 1200);
-        } else {
-          setResError(r.error || '新增失敗 (Failed to add reservation)');
-        }
-      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -165,6 +189,8 @@ export const useReservationForm = ({
     copiedLinkNotice, setCopiedLinkNotice,
     resError, setResError,
     resSuccess, setResSuccess,
+    isManualTableSelection, setIsManualTableSelection,
+    isSubmitting,
     managerResAvailability,
     managerDesignatedCapacity,
     handleReservationSaveSubmit

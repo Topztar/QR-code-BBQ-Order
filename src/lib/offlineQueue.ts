@@ -1,4 +1,6 @@
 import { safeStorage } from './safeStorage';
+import { getAuthHeader } from './api';
+import { sessionAuth } from './sessionAuth';
 import { getIdbItem, setIdbItem, isIndexedDbSupported } from './idbStorage';
 
 export interface QueuedRequest {
@@ -189,8 +191,12 @@ export function removeOrderRequestsFromQueue(orderIdOrIds: string | string[]) {
 
 // Execute a queued request with 15s hard timeout to prevent background suspension hangs
 async function executeRequest(item: QueuedRequest): Promise<Response> {
-  const token = safeStorage.getItem('sabay_jwt_token');
-  const authHeaders = token ? { 'Authorization': `Bearer ${token}` } : {};
+  const apiAuthHeaders = await getAuthHeader();
+  const sessionToken = sessionAuth.getToken();
+  const authHeaders: Record<string, string> = {
+    ...apiAuthHeaders,
+    ...(sessionToken && !apiAuthHeaders['Authorization'] ? { Authorization: `Bearer ${sessionToken}` } : {}),
+  };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
@@ -360,12 +366,31 @@ export async function processOfflineQueue(onProgress?: (msg: string) => void): P
         }
 
         if ((response.status >= 400 && response.status < 500) || item.retryCount >= 3) {
-          // Terminal client error (400–499 except 401/403) or retry cap reached — discard to prevent deadlock
+          // Terminal client error (400–499 except 401) or retry cap reached — discard to prevent deadlock
+          let serverErrorMsg = '';
+          try {
+            const errBody = await response.clone().json();
+            if (errBody && typeof errBody.error === 'string') {
+              serverErrorMsg = errBody.error;
+            }
+          } catch { /* ignore non-JSON error body */ }
           console.warn(`[OfflineQueue] Discarding request (${item.id}) status: ${response.status}, retries: ${item.retryCount}`);
           const idx = remaining.findIndex(r => r.id === item.id);
           if (idx > -1) remaining.splice(idx, 1);
           saveOfflineQueue([...remaining]);
           window.dispatchEvent(new CustomEvent('offline_queue_changed', { detail: [...remaining] }));
+          if (item.url === '/api/orders' && item.method === 'POST') {
+            window.dispatchEvent(
+              new CustomEvent('sabay_offline_order_failed', {
+                detail: {
+                  id: item.id,
+                  status: response.status,
+                  description: item.description,
+                  error: serverErrorMsg || `離線訂單送出失敗 (HTTP ${response.status})，請重新確認後下單`,
+                },
+              })
+            );
+          }
           continue; // Proceed to next item
         }
 

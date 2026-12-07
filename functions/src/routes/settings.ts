@@ -2,7 +2,7 @@ import express from 'express';
 import { validateVersion } from '../middleware/validateVersion';
 import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
-import { hashPin, invalidateAuthCache } from '../auth';
+import { hashPin, invalidateAuthCache, safeConstantTimeEqual } from '../auth';
 import { cachedServicePause, setCachedServicePause, CACHE_TTL_MS, createGetCachedSettings, evaluateStoreScheduleFromData, setCachedNotificationSettings, setCachedSettings } from '../helpers';
 import { sendTestNotification } from '../services/notification';
 import { invalidatePublicBootstrapCache } from './bootstrap';
@@ -384,36 +384,49 @@ export function registerSettingsRoutes(app: express.Application, ctx: RouteConte
         await credsRef.set({ staffPinHash: storedHash }, { merge: true });
       }
 
-      if (hashPin(pin) !== storedHash) {
+      if (!safeConstantTimeEqual(hashPin(pin), storedHash)) {
+        const currentFailed = (lockedUntil && now >= lockedUntil) ? 0 : (credsData.failedAttempts || 0);
+        const nextFailed = currentFailed + 1;
+        const failPatch: Record<string, any> = {
+          failedAttempts: nextFailed,
+          lastFailedAt: new Date().toISOString(),
+        };
+        if (nextFailed >= 5) {
+          failPatch.lockedUntil = now + 15 * 60 * 1000;
+        }
+        await credsRef.set(failPatch, { merge: true });
         return res.status(403).json({ error: '安全校對碼 (員工解鎖 PIN 碼) 不正確，無法授權清空！' });
       }
 
       // 1. Clear system logs (print logs, inventory logs, promo notifications)
       await db.collection('settings').doc('logs').set({ printLogs: [], inventoryLogs: [], promoNotifications: [] }, { merge: true });
 
-      // 2. Delete all orders
+      const BATCH_CHUNK_SIZE = 450;
+      const commitChunkedDeletes = async (docs: FirebaseFirestore.QueryDocumentSnapshot[]) => {
+        for (let i = 0; i < docs.length; i += BATCH_CHUNK_SIZE) {
+          const batch = db.batch();
+          docs.slice(i, i + BATCH_CHUNK_SIZE).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      };
+
+      // 2. Delete all orders (chunked at 450 docs per batch to avoid 500-write Firestore limit)
       const ordersSnapshot = await db.collection('orders').select().get();
-      const batchOrders = db.batch();
-      ordersSnapshot.docs.forEach((doc) => {
-        batchOrders.delete(doc.ref);
-      });
-      await batchOrders.commit();
+      await commitChunkedDeletes(ordersSnapshot.docs);
 
-      // 3. Delete all reservations
+      // 3. Delete all reservations (chunked at 450 docs per batch)
       const reservationsSnapshot = await db.collection('reservations').select().get();
-      const batchReservations = db.batch();
-      reservationsSnapshot.docs.forEach((doc) => {
-        batchReservations.delete(doc.ref);
-      });
-      await batchReservations.commit();
+      await commitChunkedDeletes(reservationsSnapshot.docs);
 
-      // 4. Reset tables status to available and clear preservedFor
+      // 4. Reset tables status to available and clear preservedFor / preservedSource
       const tablesSnapshot = await db.collection('tables').select().get();
-      const batchTables = db.batch();
-      tablesSnapshot.docs.forEach((doc) => {
-        batchTables.update(doc.ref, { status: 'available', preservedFor: '' });
-      });
-      await batchTables.commit();
+      for (let i = 0; i < tablesSnapshot.docs.length; i += BATCH_CHUNK_SIZE) {
+        const batchTables = db.batch();
+        tablesSnapshot.docs.slice(i, i + BATCH_CHUNK_SIZE).forEach((doc) => {
+          batchTables.update(doc.ref, { status: 'available', preservedFor: '', preservedSource: null });
+        });
+        await batchTables.commit();
+      }
 
       // 5. Reset takeout sequence and reset staff pin hash to default 070718
       const systemRef = db.collection('settings').doc('system');

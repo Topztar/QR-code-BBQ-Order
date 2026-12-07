@@ -1,4 +1,14 @@
-import { PRINTER_CONSTANTS, orderCalculationService, deriveTableStatuses, evaluateStoreSchedule } from '@sabay/shared';
+import {
+  PRINTER_CONSTANTS,
+  orderCalculationService,
+  deriveTableStatuses,
+  evaluateStoreSchedule,
+  normalizePromoCombos,
+  parseTableIds,
+  parseTimeToMinutes,
+  validateReservationCapacityAndHoarding,
+  getTaipeiTimeComponents,
+} from '@sabay/shared';
 // ============================================================================
 // ⚠️ ARCHITECTURE DIRECTIVE: LOCAL DEVELOPMENT / MOCK SERVER ONLY
 // ============================================================================
@@ -17,9 +27,6 @@ if (process.env.NODE_ENV === 'production' && !process.env.SERVE_STATIC && !proce
 }
 
 import express from 'express';
-import crypto from 'crypto';
-import sharp from 'sharp';
-import busboy from 'busboy';
 import path from 'path';
 
 import { initializeApp as initializeClientApp, getApps as getClientApps } from 'firebase/app';
@@ -29,23 +36,17 @@ import { Order, Ingredient, MenuItem, Category, TableConfig, OperatingHourSlot, 
 import fs from 'fs';
 const dataJson = JSON.parse(fs.readFileSync('./public/data.json', 'utf-8'));
 const { INITIAL_MENU, INITIAL_INGREDIENTS, INITIAL_CATEGORIES } = dataJson;
-import {
-  triggerRealCashDrawer,
-  printKitchenTicket,
-  printCustomerReceipt
-} from './hardware/printerDriver';
-import { sendReservationNotifications, sendTestNotification } from './functions/src/services/notification';
+import { triggerRealCashDrawer } from './hardware/printerDriver';
+import { sendReservationNotifications } from './functions/src/services/notification';
 
-import { processAndSaveImage } from './src/lib/server/imageProcessing';
-import { getTaiwanDateString, getTaiwanTimeParts } from './src/utils/dateUtils';
-import { validateImageUploadPayload } from './functions/src/validators';
+import { getTaiwanDateString } from './src/utils/dateUtils';
 
 import { initFirebaseStorage, gcsBucket, app, PORT } from './src/server/init';
 import { setupMiddleware, createRateLimiter } from './src/server/middleware';
 import { registerOrdersRoutes } from './src/server/routes/orders';
 import { registerPrinterRoutes } from './src/server/routes/printer';
 import { registerImagesRoutes } from './src/server/routes/images';
-import { registerMenuRoutes, toPublicMenuItem } from './src/server/routes/menu';
+import { registerMenuRoutes } from './src/server/routes/menu';
 import { registerTablesRoutes } from './src/server/routes/tables';
 import { registerStaffRoutes } from './src/server/routes/staff';
 import { registerInventoryRoutes } from './src/server/routes/inventory';
@@ -200,7 +201,7 @@ let liveCategories: Category[] = [...INITIAL_CATEGORIES];
 const defaultCategories = [...liveCategories];
 
 let liveStaffPin = process.env.DEFAULT_STAFF_PIN || '070718';
-let liveSystemVersion = '1.0.0';
+let liveSystemVersion = '6.6.8';
 
 let liveTables: TableConfig[] = [
   {
@@ -299,11 +300,6 @@ let liveOperatingHours: OperatingHourSlot[] = [
       "end": "14:30",
       "days": [
         0,
-        1,
-        2,
-        3,
-        4,
-        5,
         6
       ],
       "isActive": false,
@@ -312,7 +308,7 @@ let liveOperatingHours: OperatingHourSlot[] = [
     {
       "id": "oh-2",
       "name": "晚餐時段 Dinner Session",
-      "start": "17:30",
+      "start": "17:00",
       "end": "23:30",
       "days": [
         0,
@@ -364,7 +360,7 @@ let liveOperatingHours: OperatingHourSlot[] = [
 
 let liveRestDays: string[] = []; // Store public holidays as "YYYY-MM-DD"
 
-let liveCustomerNotice = "📣 歡迎來到沙貝泰式炭烤！我們提供正宗的泰南冬蔭功&頂級碳烤串燒。最後點餐為23:30。內用低消每人 500 元，未達低消用餐限時 60 分鐘。祝您用餐愉快！Sabay Thai BBQ wishes you a delicious meal!";
+let liveCustomerNotice = "📣 歡迎來到沙貝泰式炭烤！我們提供正宗的泰南冬蔭功&頂級碳烤串燒。營業時間17: 00-00: 30，最後點餐為23:30。內用低消每人 500 元，未達低消用餐限時 60 分鐘。禁帶外食酒水飲料，自帶酒水酌收開瓶費500/支。 餐點標示價格為現金未稅價。 祝您用餐愉快！Sabay Thai BBQ wishes you a delicious meal!";
 
 let liveServicePaused = false; // Kitchen Service Pause toggle for high order volumes
 
@@ -387,9 +383,15 @@ let liveOptionRules: any[] = [
             "price": 140,
             "name": "升級套餐(烤蔬菜+泰奶一杯)",
             "category": "加配料"
+          },
+          {
+            "id": "rule-1795442254195",
+            "price": 0,
+            "name": "碳烤",
+            "category": "熟度調整"
           }
         ];
-let livePromoCombo = { enabled: false, requiredQty: 10, discountAmount: 20, eligibleItemIds: [] };
+let livePromoCombo = { enabled: true, requiredQty: 10, discountAmount: 20, eligibleItemIds: [] };
 let livePromoCombos: any[] = [];
 export const printerStateManager = new PrinterStateManager(
   process.env.PRINTER_IP || '127.0.0.1',
@@ -402,6 +404,7 @@ export const printerStateManager = new PrinterStateManager(
       "restaurantName": "沙貝燒烤 SABAY BBQ",
       "cashDrawerEscPosCommand": "1B700119FA",
       "cashDrawerDriver": "ESC_POS_RAW",
+      "cashDrawerOposName": "CashDrawer1",
       "fontSizeFactor": 0.8,
       "cashDrawerEnabled": true,
       "printAddress": "桃園市大園區高鐵北路二段198號1樓",
@@ -428,43 +431,11 @@ export const printerStateManager = new PrinterStateManager(
 let liveNotificationSettings: any = {};
 
 export function calculatePromoDiscount(items: any[]): number {
-  const combos = Array.isArray(livePromoCombos) && livePromoCombos.length > 0
-    ? livePromoCombos
-    : (livePromoCombo ? [livePromoCombo] : []);
+  const combos = normalizePromoCombos({ livePromoCombos, livePromoCombo });
   return orderCalculationService.calculatePromoComboDiscount(items, combos, liveMenu);
 }
 
-
-
-
 const sortByOrderIndex = (a: any, b: any) => (a.orderIndex ?? 9999) - (b.orderIndex ?? 9999);
-
-function parseTimeToMinutes(t: string): number {
-  if (!t) return 0;
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
-
-function scheduleTableAutoRelease(tblId: string) {
-  if (tableCheckoutTimeouts.has(tblId)) {
-    clearTimeout(tableCheckoutTimeouts.get(tblId)!);
-  }
-  const timer = setTimeout(() => {
-    const table = liveTables.find(t => t.id.toString().trim() === tblId);
-    if (table && table.status === 'cleaning') {
-      const activeUnpaid = liveOrders.some(o => String(o.tableNumber).trim() === tblId && !o.isPaid && o.status !== 'cancelled' && o.status !== 'completed' && o.status !== 'paid');
-      if (!activeUnpaid) {
-        table.status = 'available';
-        table.cleaningStartedAt = null;
-        syncTableStatusesWithTodayReservations();
-        saveStateToDisk();
-        console.log(`[Table Auto-Release] Table #${tblId} 15-min timeout fired: switched to available.`);
-      }
-    }
-    tableCheckoutTimeouts.delete(tblId);
-  }, 15 * 60 * 1000); // 15 minutes
-  tableCheckoutTimeouts.set(tblId, timer);
-}
 
 function validateReservationBooking(
   date: string,
@@ -474,19 +445,19 @@ function validateReservationBooking(
   isStaffOverride: boolean,
   currentResId?: string
 ): { error?: string } {
-  const futureNow = new Date();
-  futureNow.setMonth(futureNow.getMonth() + 3);
-  const maxDateStr = getTaiwanDateString(futureNow);
+  const twNow = getTaipeiTimeComponents();
+  const maxDateUtc = new Date(Date.UTC(twNow.year, twNow.month - 1, twNow.date));
+  maxDateUtc.setUTCMonth(maxDateUtc.getUTCMonth() + 3);
+  const maxDateStr = `${maxDateUtc.getUTCFullYear()}-${String(maxDateUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(maxDateUtc.getUTCDate()).padStart(2, '0')}`;
   if (date && date.trim() > maxDateStr && !isStaffOverride) {
     return { error: `預約日期最多只能提前 3 個月 (最晚至 ${maxDateStr})！` };
   }
 
-  const targetMins = parseTimeToMinutes(time);
+  const targetMins = parseTimeToMinutes(time) ?? 0;
 
-  const todayDateStr = getTaiwanDateString();
+  const todayDateStr = twNow.dateStr;
   if (date && date.trim() === todayDateStr && !isStaffOverride) {
-    const twTime = getTaiwanTimeParts();
-    const currentMins = twTime.hours * 60 + twTime.minutes;
+    const currentMins = twNow.totalMinutes;
     if (targetMins < currentMins + 240) {
       return { error: '預約時間必須為現在時間 4 小時之後，避免與現場顧客發生桌席衝突！' };
     }
@@ -494,9 +465,9 @@ function validateReservationBooking(
 
   const overlapping = liveReservations.filter(r => {
     if (currentResId && (r.id === currentResId || (r as any).reservationNo === currentResId)) return false;
-    if (r.status === 'cancelled' || (r as any).status === 'rejected') return false;
+    if (['cancelled', 'rejected', 'completed', 'checked_out'].includes(String(r.status || ''))) return false;
     if (r.date !== date.trim()) return false;
-    const rMins = parseTimeToMinutes(r.time);
+    const rMins = parseTimeToMinutes(r.time) ?? 0;
     return Math.abs(rMins - targetMins) < 180;
   });
 
@@ -505,30 +476,37 @@ function validateReservationBooking(
   // 1. Total Store Window Capacity Check
   const unavailableTableIds = new Set<string>();
   for (const r of overlapping) {
-    const rTables = String(r.tableNumber || '').split(',').map(t => t.trim()).filter(Boolean);
-    rTables.forEach(tId => unavailableTableIds.add(tId));
+    parseTableIds(r.tableNumber).forEach(tId => unavailableTableIds.add(tId));
   }
   const availableTables = liveTables.filter(t => !unavailableTableIds.has(t.id.toString()));
   const availableWindowCapacity = availableTables.reduce((sum, t) => sum + (t.maxCapacity || 4), 0);
 
-  if (availableTables.length === 0 || availableWindowCapacity <= 0) {
+  if (liveTables.length > 0 && (availableTables.length === 0 || availableWindowCapacity <= 0)) {
     return { error: '該時段已額滿！全店客席在前後3小時內皆已有預約。' };
   }
 
-  if (newGuestCount > availableWindowCapacity && availableWindowCapacity > 0) {
+  if (liveTables.length > 0 && newGuestCount > availableWindowCapacity && availableWindowCapacity > 0) {
     return { error: `用餐人數 (${newGuestCount}人) 超過該時段（含3小時用餐時段）可容納之剩餘客席上限 (${availableWindowCapacity}人)！` };
   }
 
-  // 2. Selected Tables Capacity Check
-  const requestedTables = String(tableNumber).split(',').map(t => t.trim()).filter(Boolean);
+  // 2. Selected Tables Existence, Capacity, Anti-Monopoly & Anti-Hoarding Check (blocks ghost tables!)
+  const requestedTables = parseTableIds(tableNumber);
+  if (liveTables.length > 0 && requestedTables.length === 0) {
+    return { error: '請指定有效的預約桌號！' };
+  }
   const requestedTableObjs = liveTables.filter(t => requestedTables.includes(t.id.toString()));
+  if (liveTables.length > 0 && requestedTableObjs.length !== requestedTables.length) {
+    const validIdSet = new Set(requestedTableObjs.map(t => t.id.toString()));
+    const unknownIds = requestedTables.filter(id => !validIdSet.has(id));
+    return { error: `指定的預約桌號不存在：【${unknownIds.join(', ')}】！` };
+  }
   const selectedTablesCapacity = requestedTableObjs.reduce((sum, t) => sum + (t.maxCapacity || 4), 0);
 
-  if (selectedTablesCapacity > 0 && selectedTablesCapacity < newGuestCount) {
+  if (liveTables.length > 0 && selectedTablesCapacity < newGuestCount) {
     return { error: `指定桌號加總人數上限 (${selectedTablesCapacity}人) 不足：不可低於用餐人數 (${newGuestCount}人)！` };
   }
 
-  // 2.1 Anti-monopoly Check: prevent occupying multiple tables when fewer tables suffice
+  // 2.1 Anti-monopoly Check
   if (requestedTables.length > 1 && requestedTableObjs.length > 1) {
     for (const tbl of requestedTableObjs) {
       if (selectedTablesCapacity - (tbl.maxCapacity || 4) >= newGuestCount) {
@@ -537,9 +515,22 @@ function validateReservationBooking(
     }
   }
 
+  // 2.2 Anti-hoarding Check (SSOT parity with Cloud Functions)
+  if (liveTables.length > 0) {
+    const hoardingCheck = validateReservationCapacityAndHoarding(
+      requestedTableObjs,
+      newGuestCount,
+      availableTables,
+      requestedTables
+    );
+    if (!hoardingCheck.isValid) {
+      return { error: hoardingCheck.error || '過度佔用桌席容量' };
+    }
+  }
+
   // 3. Table Conflict Check
   for (const r of overlapping) {
-    const rTables = String(r.tableNumber || '').split(',').map(t => t.trim()).filter(Boolean);
+    const rTables = parseTableIds(r.tableNumber);
     const conflictingTable = requestedTables.find(t => rTables.includes(t));
     if (conflictingTable) {
       return { error: `預約時段衝突：【${conflictingTable} 桌】在 ${date} ${time} 前後 3 小時內已有預約 (${r.time} ${r.customerName})` };
@@ -642,12 +633,18 @@ let printLogs: { id: string; timestamp: string; content: string; orderId: string
 // In-Memory Push Promo Dispatch Queue
 let promoNotifications: { id: string; timestamp: string; title: string; message: string; badge: string; isRead: boolean }[] = [];
 
-let livePopularItemIds: string[] = [];
+let livePopularItemIds: string[] = [
+  'dish-2509271759269',
+  'dish-1909191959076',
+  'dish-2208071820475',
+  'dish-2508252141154',
+  'dish-1794398247568'
+];
 
-let liveMemberPointsRatio = 20; // default points ratio: 每20元新增1點
+let liveMemberPointsRatio = 50; // default points ratio: 每50元新增1點
 let liveMemberVipThreshold = 1000; // VIP 升級門檻 (滿 1000 點升級 VIP)
 let liveMemberVipDiscountRate = 0.9; // VIP 專屬全單折扣 (9折)
-let liveMemberEnablePointsDiscount = true; // 是否啟用結帳點數折抵現金
+let liveMemberEnablePointsDiscount = false; // 是否啟用結帳點數折抵現金
 let liveMemberPointsRedeemRate = 1; // 每 1 點折抵 NT$ 1 元現金
 let liveMemberRewards = [
           {
@@ -1469,7 +1466,11 @@ registerOrdersRoutes(app, {
   orderRateLimiter,
   ratingRateLimiter,
   getLiveIngredients: () => liveIngredients,
-  getInventoryLogs: () => inventoryLogs
+  getInventoryLogs: () => inventoryLogs,
+  getLiveStaffPin: () => liveStaffPin,
+  getLiveOperatingHours: () => liveOperatingHours,
+  getLiveRestDays: () => liveRestDays,
+  getLiveServicePaused: () => liveServicePaused
 });
 
 registerSettingsRoutes(app, {

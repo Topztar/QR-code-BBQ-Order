@@ -1,10 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Lock, Unlock, Check, QrCode, Edit, Trash2 } from 'lucide-react';
 import { TableConfig } from '../../../types';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
 
 export interface CashierFloorPlanProps {
   tables: TableConfig[];
+  tableLayoutMode: 'grid' | 'floormap';
+  setTableLayoutMode: React.Dispatch<React.SetStateAction<'grid' | 'floormap'>>;
+  snapToGrid: boolean;
+  setSnapToGrid: React.Dispatch<React.SetStateAction<boolean>>;
+  gridSize: number;
+  setGridSize: React.Dispatch<React.SetStateAction<number>>;
+  isTableLayoutLocked: boolean;
+  setIsTableLayoutLocked: React.Dispatch<React.SetStateAction<boolean>>;
+  selectedFineTuneTableId: string | null;
+  setSelectedFineTuneTableId: React.Dispatch<React.SetStateAction<string | null>>;
   localTablePositions: Record<string, { x: number; y: number }>;
   handleTableMouseDown: (e: React.MouseEvent, tableId: string) => void;
   handleTableTouchStart: (e: React.TouchEvent, tableId: string) => void;
@@ -16,6 +26,16 @@ export interface CashierFloorPlanProps {
 
 export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
   tables,
+  tableLayoutMode,
+  setTableLayoutMode,
+  snapToGrid,
+  setSnapToGrid,
+  gridSize,
+  setGridSize,
+  isTableLayoutLocked,
+  setIsTableLayoutLocked,
+  selectedFineTuneTableId,
+  setSelectedFineTuneTableId,
   localTablePositions,
   handleTableMouseDown,
   handleTableTouchStart,
@@ -25,14 +45,35 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
   onDeleteTable,
 }) => {
   const {
-    setIsTableFormOpen, setEditingTableObj, setTableError, setTableSuccess,
-    tableToDeleteId, setTableToDeleteId, selectedFineTuneTableId, setSelectedFineTuneTableId
+    setIsTableFormOpen, setEditingTableObj,
+    tableToDeleteId, setTableToDeleteId
   } = useDashboardStore();
 
-  const [tableLayoutMode, setTableLayoutMode] = useState<'grid' | 'floormap'>('floormap');
-  const [gridSize, setGridSize] = useState(5);
-  const [snapToGrid, setSnapToGrid] = useState(true);
-  const [isTableLayoutLocked, setIsTableLayoutLocked] = useState(true);
+  const [preservedDrafts, setPreservedDrafts] = useState<Record<string, string>>({});
+  const preservedTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    const timers = preservedTimersRef.current;
+    return () => {
+      Object.values(timers).forEach(t => clearTimeout(t));
+    };
+  }, []);
+
+  const commitPreservedFor = async (tableId: string, value: string, currentValue: string) => {
+    if (preservedTimersRef.current[tableId]) {
+      clearTimeout(preservedTimersRef.current[tableId]);
+      delete preservedTimersRef.current[tableId];
+    }
+    if (value !== currentValue && onUpdateTableStatus) {
+      await onUpdateTableStatus(tableId, { preservedFor: value, preservedSource: 'manual' });
+    }
+    setPreservedDrafts(prev => {
+      if (!(tableId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tableId];
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -45,9 +86,6 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
           type="button"
           onClick={() => {
             setEditingTableObj(null);
-
-            setTableError(null);
-            setTableSuccess(null);
             setIsTableFormOpen(true);
           }}
           className="bg-white/5 hover:bg-white/10 border border-white/10 text-white px-2.5 py-1.5 rounded text-xs transition font-extrabold cursor-pointer"
@@ -361,7 +399,11 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
                           const ans = prompt('請輸入預約保留顧客姓名 (Preserved Customer Name)：');
                           if (ans) presName = ans.trim();
                         }
-                        await onUpdateTableStatus(selectedFineTuneTableId, { status: nextStatus, preservedFor: nextStatus === 'preserved' ? presName : '' });
+                        await onUpdateTableStatus(selectedFineTuneTableId, {
+                          status: nextStatus,
+                          preservedFor: nextStatus === 'preserved' ? presName : '',
+                          ...(nextStatus === 'preserved' ? { preservedSource: 'manual' as const } : {}),
+                        });
                       }
                     }}
                     className="px-2.5 py-1 text-[10px] bg-[#E5B453]/10 hover:bg-[#E5B453] hover:text-black text-[#E5B453] rounded font-bold border border-[#E5B453]/20 transition cursor-pointer"
@@ -374,7 +416,7 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
                       const tbl = tables.find(t => t.id === selectedFineTuneTableId);
                       const name = prompt('更改客席保留/預約姓名 (Preserved Name)：', tbl?.preservedFor || '');
                       if (name !== null && onUpdateTableStatus) {
-                        await onUpdateTableStatus(selectedFineTuneTableId, { preservedFor: name.trim() });
+                        await onUpdateTableStatus(selectedFineTuneTableId, { preservedFor: name.trim(), preservedSource: 'manual' });
                       }
                     }}
                     className="px-2.5 py-1 text-[10px] bg-white/5 hover:bg-white/10 text-white rounded font-bold border border-white/10 transition cursor-pointer"
@@ -483,7 +525,11 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
                       }
                     }
                     if (onUpdateTableStatus) {
-                      await onUpdateTableStatus(tb.id, { status: newStatus as any, preservedFor: newStatus === 'preserved' ? newPresName : '' });
+                      await onUpdateTableStatus(tb.id, {
+                        status: newStatus as any,
+                        preservedFor: newStatus === 'preserved' ? newPresName : '',
+                        ...(newStatus === 'preserved' ? { preservedSource: 'manual' as const } : {}),
+                      });
                     }
                   }}
                   className="w-full bg-[#1a1a1a] border border-white/10 rounded bg-[#1e1e1e] text-white text-[11px] h-7 px-1.5 cursor-pointer outline-none focus:border-amber-400 text-xs"
@@ -500,12 +546,20 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
                     <span className="text-[9px] text-rose-400 font-bold shrink-0">保留姓名:</span>
                     <input
                       type="text"
-                      value={tb.preservedFor || ''}
+                      value={tb.id in preservedDrafts ? preservedDrafts[tb.id] : (tb.preservedFor || '')}
                       placeholder="請輸入姓名"
-                      onChange={async (e) => {
-                        if (onUpdateTableStatus) {
-                          await onUpdateTableStatus(tb.id, { preservedFor: e.target.value });
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPreservedDrafts(prev => ({ ...prev, [tb.id]: val }));
+                        if (preservedTimersRef.current[tb.id]) {
+                          clearTimeout(preservedTimersRef.current[tb.id]);
                         }
+                        preservedTimersRef.current[tb.id] = setTimeout(() => {
+                          void commitPreservedFor(tb.id, val, tb.preservedFor || '');
+                        }, 500);
+                      }}
+                      onBlur={(e) => {
+                        void commitPreservedFor(tb.id, e.target.value, tb.preservedFor || '');
                       }}
                       className="bg-transparent border-none text-white text-[10px] p-0 font-bold focus:ring-0 w-full font-sans"
                     />

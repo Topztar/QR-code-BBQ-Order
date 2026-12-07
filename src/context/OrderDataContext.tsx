@@ -1,31 +1,14 @@
 import React, { createContext, useContext, useMemo, ReactNode } from 'react';
-import { Order, OrderItem, MenuItem, TableConfig, OrderStatus, KdsSession } from '../types';
+import { Order, MenuItem, TableConfig, OrderStatus, KdsSession } from '../types';
 
 import { QueuedRequest } from '../lib/offlineQueue';
-import { useOrderSubmit } from '../hooks/useOrderSubmit';
+import { useOrderSubmit, OrderDataPayload } from '../hooks/useOrderSubmit';
 import { useLiveOrders } from '../hooks/useLiveOrders';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { useKdsMutexSession } from '../hooks/useKdsMutexSession';
 
 export interface OrderActionsContextType {
-  handlePlaceOrder: (orderData: {
-    tableNumber: string;
-    items: OrderItem[];
-    paymentMethod: 'cash' | 'credit' | 'member' | 'twqr';
-    guestCount?: number;
-    clientOrderId?: string;
-    reservationNo?: string;
-    reservationDate?: string;
-    reservationTime?: string;
-    customerName?: string;
-    customerAvatar?: string;
-    isMember?: boolean;
-    customerPhone?: string;
-    takeoutInfo?: {
-      customerName: string;
-      phone: string;
-    };
-  }) => Promise<Order | null>;
+  handlePlaceOrder: (orderData: OrderDataPayload) => Promise<Order | null>;
   handleUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   handleToggleOrderItemComplete: (
     orderId: string,

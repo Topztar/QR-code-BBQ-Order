@@ -21,6 +21,8 @@ import {
   getTableCapacity,
   findOptimalTableCombination,
   validateReservationCapacityAndHoarding,
+  getTaipeiTimeComponents,
+  TAIPEI_UTC_OFFSET_MS,
 } from '@sabay/shared';
 
 export {
@@ -122,36 +124,73 @@ export function validateOrderPayload(body: any): ValidationResult<any> {
       ...(sanitizedCustomization !== undefined ? { customization: sanitizedCustomization } : {}),
     });
   }
+  const STRICT_24H_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  const STRICT_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+  const topLevelPickupTime = sanitizeString(body.pickupTime || '', 10);
+  if (topLevelPickupTime && !STRICT_24H_REGEX.test(topLevelPickupTime)) {
+    return { isValid: false, error: '預計取餐時間格式不正確，請使用 24 小時制 HH:mm (Invalid pickup time format)' };
+  }
+  const topLevelPickupDate = sanitizeString(body.pickupDate || '', 10);
+  if (topLevelPickupDate && !STRICT_DATE_REGEX.test(topLevelPickupDate)) {
+    return { isValid: false, error: '預計取餐日期格式不正確，請使用 YYYY-MM-DD (Invalid pickup date format)' };
+  }
+
   let sanitizedTakeoutInfo: any = undefined;
-  if (body.takeoutInfo && typeof body.takeoutInfo === 'object') {
-    const rawPickupTime = sanitizeString(body.takeoutInfo.pickupTime || '', 10);
-    if (rawPickupTime && !/^\d{1,2}:\d{2}$/.test(rawPickupTime)) {
-      return { isValid: false, error: '預計取餐時間格式不正確，請使用 HH:mm (Invalid pickup time format)' };
+  if (body.takeoutInfo && typeof body.takeoutInfo === 'object' && !Array.isArray(body.takeoutInfo)) {
+    const rawPickupTime = sanitizeString(body.takeoutInfo.pickupTime ?? body.pickupTime ?? '', 10);
+    if (rawPickupTime && !STRICT_24H_REGEX.test(rawPickupTime)) {
+      return { isValid: false, error: '預計取餐時間格式不正確，請使用 24 小時制 HH:mm (Invalid pickup time format)' };
     }
+    const rawPickupDate = sanitizeString(body.takeoutInfo.pickupDate ?? body.pickupDate ?? '', 10);
+    if (rawPickupDate && !STRICT_DATE_REGEX.test(rawPickupDate)) {
+      return { isValid: false, error: '預計取餐日期格式不正確，請使用 YYYY-MM-DD (Invalid pickup date format)' };
+    }
+
+    const takeoutName = sanitizeString(body.takeoutInfo.customerName || '', 50);
+    if (!takeoutName) {
+      return { isValid: false, error: '請輸入有效的外帶取餐人姓名 (Missing takeoutInfo.customerName)' };
+    }
+
+    const takeoutPhone = sanitizeString(body.takeoutInfo.phone || '', 30);
+    const takeoutPhoneDigits = takeoutPhone.replace(/\D/g, '').slice(0, 10);
+    const isValidTakeoutMobile = /^09\d{8}$/.test(takeoutPhoneDigits);
+    const isValidTakeoutLandline = /^0[2-8]\d{7,8}$/.test(takeoutPhoneDigits);
+    if (!takeoutPhone || (!isValidTakeoutMobile && !isValidTakeoutLandline)) {
+      return { isValid: false, error: '請輸入有效的台灣電話號碼：手機需為10位數（09開頭），市話需為9至10位數（02~08開頭）' };
+    }
+
     sanitizedTakeoutInfo = {
-      customerName: sanitizeString(body.takeoutInfo.customerName || '', 50),
-      phone: sanitizeString(body.takeoutInfo.phone || '', 30),
-      pickupTime: rawPickupTime || undefined
+      customerName: takeoutName,
+      phone: takeoutPhone,
+      ...(rawPickupTime ? { pickupTime: rawPickupTime } : {}),
+      ...(rawPickupDate ? { pickupDate: rawPickupDate } : {}),
     };
   }
+
+  const resolvedPickupTime = sanitizedTakeoutInfo?.pickupTime || topLevelPickupTime || undefined;
+  const resolvedPickupDate = sanitizedTakeoutInfo?.pickupDate || topLevelPickupDate || undefined;
 
   const sanitizedOrder: Record<string, any> = {
     tableNumber,
     items: sanitizedItems,
-    customerName: sanitizeString(body.customerName || '', 50),
-    customerPhone: sanitizeString(body.customerPhone || body.phone || '', 30),
+    customerName: sanitizeString(body.customerName || sanitizedTakeoutInfo?.customerName || '', 50),
+    customerPhone: sanitizeString(body.customerPhone || body.phone || sanitizedTakeoutInfo?.phone || '', 30),
     customerAvatar: sanitizeString(body.customerAvatar || '', 255) || undefined,
     paymentMethod: ['cash', 'credit', 'member', 'twqr'].includes(body.paymentMethod) ? body.paymentMethod : 'cash',
     guestCount: (typeof body.guestCount === 'number' && Number.isFinite(body.guestCount) && body.guestCount > 0) ? Math.min(Math.floor(body.guestCount), 100) : undefined,
     notes: sanitizeString(body.notes || '', 500),
     source: sanitizeString(body.source || 'direct', 50),
     utm_medium: sanitizeString(body.utm_medium || '', 50) || undefined,
+    pickupTime: resolvedPickupTime,
+    pickupDate: resolvedPickupDate,
     takeoutInfo: sanitizedTakeoutInfo,
     clientOrderId: sanitizeString(body.clientOrderId || '', 100) || undefined,
     reservationNo: sanitizeString(body.reservationNo || '', 50) || undefined,
     reservationDate: sanitizeString(body.reservationDate || '', 20) || undefined,
     reservationTime: sanitizeString(body.reservationTime || '', 20) || undefined,
     isMember: Boolean(body.isMember),
+    isDeleted: false,
     notificationSent: false
   };
 
@@ -190,38 +229,53 @@ export function validateReservationPayload(body: any): ValidationResult<any> {
   }
 
   const time = sanitizeString(body.time, 10);
-  if (!time || !/^\d{1,2}:\d{2}/.test(time)) {
+  if (!time || !/^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) {
     return { isValid: false, error: '預約時段格式不正確 (Invalid time format)' };
   }
 
-  // Check booking range (within 3 months and not in the past)
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const targetDate = new Date(date + 'T00:00:00');
-  
-  if (isNaN(targetDate.getTime())) {
+  // Check booking range (within 3 months in Asia/Taipei, immune to UTC container drift)
+  const [y, m, d] = date.split('-').map(Number);
+  const utcCheck = new Date(Date.UTC(y, m - 1, d));
+  if (
+    utcCheck.getUTCFullYear() !== y ||
+    utcCheck.getUTCMonth() + 1 !== m ||
+    utcCheck.getUTCDate() !== d
+  ) {
     return { isValid: false, error: '無效的預約日期 (Invalid date)' };
   }
+  const targetDayStartMs = Date.UTC(y, m - 1, d) - TAIPEI_UTC_OFFSET_MS;
 
-  const maxDate = new Date(today);
-  maxDate.setMonth(maxDate.getMonth() + 3);
+  const twToday = getTaipeiTimeComponents();
+  const maxDateUtc = new Date(Date.UTC(twToday.year, twToday.month - 1, twToday.date));
+  maxDateUtc.setUTCMonth(maxDateUtc.getUTCMonth() + 3);
+  const maxDayStartMs =
+    Date.UTC(maxDateUtc.getUTCFullYear(), maxDateUtc.getUTCMonth(), maxDateUtc.getUTCDate()) -
+    TAIPEI_UTC_OFFSET_MS;
 
-  if (targetDate > maxDate) {
-    const maxDateStr = `${maxDate.getFullYear()}-${String(maxDate.getMonth() + 1).padStart(2, '0')}-${String(maxDate.getDate()).padStart(2, '0')}`;
+  if (targetDayStartMs > maxDayStartMs) {
+    const maxDateStr = `${maxDateUtc.getUTCFullYear()}-${String(maxDateUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(maxDateUtc.getUTCDate()).padStart(2, '0')}`;
     return { isValid: false, error: `預約日期最多只能提前 3 個月 (最晚至 ${maxDateStr})` };
   }
 
-  const sanitizedReservation = {
-    ...body,
+  const sanitizedTableNumber =
+    body.tableNumber !== undefined && body.tableNumber !== null
+      ? sanitizeString(body.tableNumber, 100)
+      : undefined;
+  const sanitizedReservationNo = sanitizeString(body.reservationNo || '', 50);
+
+  // Strict field whitelist — strips unauthenticated id/status/createdAt/isStaffOverride/notifiedAt mass-assignment
+  const sanitizedReservation: Record<string, any> = {
     customerName,
     phone,
     guestCount,
     date,
     time,
+    ...(sanitizedTableNumber !== undefined ? { tableNumber: sanitizedTableNumber } : {}),
+    ...(sanitizedReservationNo ? { reservationNo: sanitizedReservationNo } : {}),
     notes: sanitizeString(body.notes || '', 300),
     source: sanitizeString(body.source || 'direct', 50),
     utm_medium: sanitizeString(body.utm_medium || '', 50),
-    notificationSent: false
+    notificationSent: false,
   };
 
   return { isValid: true, sanitizedData: sanitizedReservation };

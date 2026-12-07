@@ -5,6 +5,7 @@ import { Order, MenuItem, Language } from '../../../types';
 import { TakeoutLiveCard } from '../TakeoutLiveCard';
 import { CashierOrderCard } from '../CashierOrderCard';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
+import { isTakeoutOrder } from '../../../utils/orderUtils';
 
 export interface CashierOrderSidebarProps {
   orders: Order[];
@@ -39,9 +40,9 @@ export const CashierOrderSidebar: React.FC<CashierOrderSidebarProps> = ({
       case 'completed':
         return orders.filter(o => !o.isPaid && !o.isDeleted && o.status === 'completed');
       case 'dinein':
-        return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && o.tableNumber && !String(o.tableNumber || '').includes('外帶'));
+        return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && o.tableNumber && !isTakeoutOrder(o));
       case 'takeout':
-        return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && o.tableNumber && String(o.tableNumber || '').includes('外帶'));
+        return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && isTakeoutOrder(o));
       case 'all':
       default:
         return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled');
@@ -49,7 +50,7 @@ export const CashierOrderSidebar: React.FC<CashierOrderSidebarProps> = ({
   }, [orders, cashierListFilter]);
 
   const activeTakeoutOrders = useMemo(() => {
-    return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && ((o.tableNumber && String(o.tableNumber || '').includes('外帶')) || o.takeoutInfo));
+    return orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && isTakeoutOrder(o));
   }, [orders]);
 
   const unpaidCountsByTable = useMemo(() => {
@@ -127,8 +128,8 @@ export const CashierOrderSidebar: React.FC<CashierOrderSidebarProps> = ({
                   {[
                     { id: 'all', label: '🗂️ 全部未結', count: orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled').length },
                     { id: 'completed', label: '✅ 廚房出餐完成', count: orders.filter(o => !o.isPaid && !o.isDeleted && o.status === 'completed').length },
-                    { id: 'dinein', label: '🪑 客席桌出席', count: orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && o.tableNumber && !String(o.tableNumber || '').includes('外帶')).length },
-                    { id: 'takeout', label: '🛍️ 外帶佇列', count: orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && o.tableNumber && String(o.tableNumber || '').includes('外帶')).length }
+                    { id: 'dinein', label: '🪑 客席桌出席', count: orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && o.tableNumber && !isTakeoutOrder(o)).length },
+                    { id: 'takeout', label: '🛍️ 外帶佇列', count: orders.filter(o => !o.isPaid && !o.isDeleted && o.status !== 'cancelled' && isTakeoutOrder(o)).length }
                   ].map((subT) => {
                     const subCount = subT.count;
                     const isActive = cashierListFilter === subT.id;

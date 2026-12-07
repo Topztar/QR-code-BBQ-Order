@@ -32,7 +32,7 @@ export function TableStatusSync() {
 
   const reservationsSignature = useMemo(() => {
     return (reservations || [])
-      .map(r => `${r.id}:${r.tableNumber}:${r.status}:${r.date}:${r.time}`)
+      .map(r => `${r.id}:${r.tableNumber}:${r.status}:${r.date}:${r.time}:${r.seatedAt || ''}`)
       .sort()
       .join('|');
   }, [reservations]);

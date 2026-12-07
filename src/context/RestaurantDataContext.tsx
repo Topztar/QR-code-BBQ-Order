@@ -657,9 +657,16 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
   };
 
   const isStaffView = activeTab !== 'customer';
+  const pendingTableMutationsRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     fetchData();
+
+    const handleAuthChanged = () => {
+      if (isStaffView && sessionAuth.isAuthenticated()) {
+        void fetchData(true, true);
+      }
+    };
 
     const handleOnline = () => {
       console.log('[Sabay Sync] Network connection restored. Refreshing restaurant data...');
@@ -673,12 +680,36 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         void refreshStoreStatus(false);
       }
     };
+    window.addEventListener('sabay_auth_changed', handleAuthChanged);
     window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    let reservationSyncInterval: ReturnType<typeof setInterval> | null = null;
+    if (isStaffView) {
+      reservationSyncInterval = setInterval(async () => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (!sessionAuth.isAuthenticated()) return;
+        try {
+          const res = await apiFetch('/api/reservations', { forceAuth: true });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data)) {
+              setReservations(data);
+            }
+          }
+        } catch {
+          // silent background reservation sync
+        }
+      }, 30000);
+    }
+
     return () => {
+      window.removeEventListener('sabay_auth_changed', handleAuthChanged);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (reservationSyncInterval) {
+        clearInterval(reservationSyncInterval);
+      }
     };
   }, [isStaffView]);
 
@@ -749,18 +780,26 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         // Tables listener
         unsubscribeTables = onSnapshot(query(collection(db, "tables"), limit(50)), (snapshot) => {
           const incoming = snapshot.docs.map(doc => doc.data() as TableConfig);
+          const now = Date.now();
           setTables(prev => {
             const prevMap = new Map(prev.map(t => [t.id, t]));
             return incoming.map(inc => {
               const local = prevMap.get(inc.id);
-              if (!local) return inc;
-              // Merge tables onSnapshot with optimistic state instead of wholesale overwrite (S-05)
-              return {
-                ...inc,
-                status: local.status || inc.status,
-                cleaningStartedAt: local.cleaningStartedAt || inc.cleaningStartedAt,
-                preservedFor: local.preservedFor || inc.preservedFor
-              };
+              const lockUntil = pendingTableMutationsRef.current.get(inc.id) ?? 0;
+              if (local && lockUntil > now) {
+                // Merge tables onSnapshot with optimistic state during active short-TTL local mutation lock (S-05)
+                return {
+                  ...inc,
+                  status: local.status ?? inc.status,
+                  cleaningStartedAt: local.cleaningStartedAt ?? inc.cleaningStartedAt,
+                  preservedFor: local.preservedFor ?? inc.preservedFor,
+                  preservedSource: local.preservedSource ?? inc.preservedSource,
+                };
+              }
+              if (lockUntil > 0 && lockUntil <= now) {
+                pendingTableMutationsRef.current.delete(inc.id);
+              }
+              return inc;
             });
           });
         }, (error) => {
@@ -1100,7 +1139,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         body: JSON.stringify({ id, qrCodeUrl, maxCapacity }),
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
         return { success: true };
       } else {
         const data = await res.json();
@@ -1120,7 +1159,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         body: JSON.stringify({ qrCodeUrl, maxCapacity }),
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
         return { success: true };
       } else {
         const data = await res.json();
@@ -1138,7 +1177,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         method: 'DELETE',
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
         return { success: true };
       } else {
         const data = await res.json();
@@ -1152,6 +1191,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
 
   const handleUpdateTableStatus = async (id: string, updates: Partial<Omit<TableConfig, 'id' | 'qrCodeUrl'>>) => {
     const description = `變更 🥢 ${id} 桌狀態 -> ${updates.status || '設定項目'}`;
+    pendingTableMutationsRef.current.set(id, Date.now() + 5000);
     setTables(prev => prev.map(t => t.id === id ? { ...t, ...updates } : t));
 
     if (!navigator.onLine) {
@@ -1166,7 +1206,8 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         body: JSON.stringify(updates),
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
+        pendingTableMutationsRef.current.delete(id);
         return { success: true };
       } else {
         addRequestToQueue(`/api/tables/${encodeURIComponent(id)}`, 'PUT', updates, description);
@@ -1263,7 +1304,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         body: JSON.stringify(reservationPayload),
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
         return { success: true };
       } else {
         const data = await res.json();
@@ -1333,7 +1374,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         body: JSON.stringify(updates),
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
         return { success: true };
       } else {
         const data = await res.json();
@@ -1351,7 +1392,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         method: 'DELETE',
       });
       if (res.ok) {
-        await fetchData();
+        await fetchData(true, true);
         return { success: true };
       } else {
         const data = await res.json();

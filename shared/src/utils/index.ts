@@ -1,4 +1,66 @@
-export * from './tableAllocation';
-export * from './categoryI18n';
-export * from './orderStateMachine';
-export * from './storeSchedule';
+export type { Table } from './tableAllocation';
+export {
+  getTableCapacity,
+  findOptimalTableCombination,
+  validateReservationCapacityAndHoarding,
+  parseTableIds,
+  isTakeoutTable,
+  formatTableDisplayLabel,
+  isValidTableFormat,
+  getMappedTableId,
+} from './tableAllocation';
+
+export type {
+  CategoryI18nPreset,
+  CategoryPresetEntry,
+  ResolveCategoryNamesOptions,
+} from './categoryI18n';
+export {
+  CATEGORY_I18N_PRESETS,
+  normalizeCategoryId,
+  generateRandomCategoryId,
+  resolveCategoryId,
+  getCategoryPreset,
+  resolveCategoryMultilingualNames,
+} from './categoryI18n';
+
+export type {
+  OrderStateSnapshot,
+  CheckoutUpdateOptions,
+} from './orderStateMachine';
+export {
+  VALID_ORDER_STATUSES,
+  isOrderAlreadyPaid,
+  isKdsOrderCompleted,
+  isOrderStatusTransitionRejected,
+  computeOrderStatusUpdates,
+  computeOrderCheckoutUpdates,
+  computeOrderItemCompletionUpdates,
+} from './orderStateMachine';
+
+export type {
+  TaipeiTimeComponents,
+  StoreScheduleSlotInput,
+  StoreScheduleSettingsInput,
+  StoreScheduleEvaluation,
+  NormalizedScheduleSlot,
+  TakeoutPickupOptionsConfig,
+  TakeoutPickupTimeOption,
+  TakeoutPickupDayOption,
+  TakeoutPickupOptionsResult,
+  ValidateTakeoutPickupTimeOptions,
+  TakeoutPickupValidationReason,
+  ValidateTakeoutPickupTimeResult,
+} from './storeSchedule';
+export {
+  TAIPEI_UTC_OFFSET_MS,
+  getTaipeiTimeComponents,
+  parseClockMinutes,
+  parseTimeToMinutes,
+  normalizePromoCombos,
+  evaluateStoreSchedule,
+  isStoreOpenFromSchedule,
+  formatOperatingHourSlotLabel,
+  getAvailableTakeoutPickupOptions,
+  validateTakeoutPickupTime,
+} from './storeSchedule';

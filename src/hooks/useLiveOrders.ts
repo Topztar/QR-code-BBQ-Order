@@ -360,11 +360,18 @@ export function useLiveOrders(
           return;
         }
 
-        const activeStatuses: OrderStatus[] = ['pending', 'confirmed', 'preparing', 'delivering', 'paid'];
+        const activeStatuses: OrderStatus[] = [
+          'pending',
+          'confirmed',
+          'pending_kitchen_verification',
+          'preparing',
+          'delivering',
+          'completed',
+          'paid',
+        ];
         const ordersQuery = query(
           collection(db, "orders"),
           where("status", "in", activeStatuses),
-          where("isDeleted", "==", false),
           orderBy("createdAt", "desc"),
           limit(200)
         );
@@ -380,7 +387,7 @@ export function useLiveOrders(
             snapshot.docChanges().forEach(change => {
               if (change.type === 'added') {
                 const ord = { id: change.doc.id, ...change.doc.data() } as Order;
-                if (ord.status === 'pending' || ord.status === 'pending_kitchen_verification' || ord.status === 'confirmed') {
+                if (ord.isDeleted !== true && (ord.status === 'pending' || ord.status === 'pending_kitchen_verification' || ord.status === 'confirmed')) {
                   newlyAdded.push(ord);
                 }
               }
@@ -394,7 +401,9 @@ export function useLiveOrders(
             isFirstSnapshotOfThisListener = false;
           }
 
-          const updatedOrders = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Order));
+          const updatedOrders = snapshot.docs
+            .map(doc => ({ id: doc.id, ...doc.data() } as Order))
+            .filter(o => o.isDeleted !== true);
           updatedOrders.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
           
           const normalizedOrders = updatedOrders.map(o => ({
@@ -416,6 +425,11 @@ export function useLiveOrders(
             return;
           }
           fetchOrdersFromApi();
+          if (!fallbackPollInterval && !isCancelled) {
+            fallbackPollInterval = setInterval(() => {
+              if (!isCancelled) fetchOrdersFromApi();
+            }, 15000);
+          }
           
           if (!reconnectTimer && !isCancelled) {
             retryCount++;
@@ -431,6 +445,11 @@ export function useLiveOrders(
         });
       } catch (_e) {
         fetchOrdersFromApi();
+        if (!fallbackPollInterval && !isCancelled) {
+          fallbackPollInterval = setInterval(() => {
+            if (!isCancelled) fetchOrdersFromApi();
+          }, 15000);
+        }
         if (!reconnectTimer && !isCancelled) {
           retryCount++;
           const retryDelay = Math.min(1000 * Math.pow(2, retryCount - 1), 30000) + Math.floor(Math.random() * 500);

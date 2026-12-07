@@ -21,10 +21,7 @@ export function evaluateDishAvailability(
     if (item.soldOutDate === todayStr) {
       return { isAvailable: false, effectiveSoldOutType: 'daily' };
     }
-    // Date has passed midnight UTC+8! Auto-reset to available (unless inventory is tracked and <= 0)
-    if (item.trackInventory && typeof item.inventoryCount === 'number' && item.inventoryCount <= 0) {
-      return { isAvailable: false, effectiveSoldOutType: 'daily' };
-    }
+    // Date has passed midnight UTC+8! Auto-reset to available (zero inventory already returned above)
     return { isAvailable: true, effectiveSoldOutType: 'none' };
   }
   if (item.soldOutType === 'none') {

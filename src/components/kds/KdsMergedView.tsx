@@ -2,6 +2,7 @@ import React from 'react';
 import { Language, Order, MergedDishItem } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import { ChefHat, Clock, Eye } from 'lucide-react';
+import { isTakeoutTable, formatTableDisplayLabel } from '@sabay/shared';
 
 export interface KdsMergedViewProps {
   mergedDishes: MergedDishItem[];
@@ -68,7 +69,9 @@ export const KdsMergedView: React.FC<KdsMergedViewProps> = React.memo(({
                       <div className="space-y-1.5 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="bg-[#E5B453] text-black font-extrabold px-1.5 py-0.5 rounded text-[10px]">
-                            {oi.tableNumber} {String(oi.tableNumber || '').includes('外帶') ? '' : '桌'}
+                            {isTakeoutTable(oi.tableNumber)
+                              ? formatTableDisplayLabel(oi.tableNumber)
+                              : `${oi.tableNumber} 桌`}
                           </span>
                           <span className="text-[10px] text-white/40 font-mono">
                             單號: {oi.orderId}

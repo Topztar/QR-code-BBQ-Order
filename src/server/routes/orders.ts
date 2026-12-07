@@ -1,5 +1,5 @@
 import express from 'express';
-import { doc, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
 import { Order, OrderItem, MenuItem, TableConfig, Reservation } from '../../types';
 import {
   orderCalculationService,
@@ -11,8 +11,11 @@ import {
   computeOrderStatusUpdates,
   computeOrderCheckoutUpdates,
   computeOrderItemCompletionUpdates,
+  parseTableIds,
+  validateTakeoutPickupTime,
 } from '@sabay/shared';
 import { validateOrderPayload, validateCheckoutPayload, validateRatingPayload } from '../../../functions/src/validators';
+import { isLocalStaffRequest } from './staff';
 
 export interface OrderRouteContext {
   getLiveOrders: () => Order[];
@@ -34,10 +37,13 @@ export interface OrderRouteContext {
   historyRateLimiter?: express.RequestHandler;
   getLiveIngredients?: () => any[];
   getInventoryLogs?: () => any[];
+  getLiveStaffPin?: () => string;
+  getLiveOperatingHours?: () => any[];
+  getLiveRestDays?: () => string[];
+  getLiveServicePaused?: () => boolean;
 }
 
 import { getMappedTableId, isTakeoutTable } from '../../utils/tableUtils';
-export { getMappedTableId };
 
 const localIdempotencyKeys = new Map<string, { orderId: string, expiresAt: number }>();
 let lastCashDrawerOpenTime = 0; // G-12: Cash drawer debounce flag
@@ -62,7 +68,11 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
     ratingRateLimiter,
     historyRateLimiter,
     getLiveIngredients,
-    getInventoryLogs
+    getInventoryLogs,
+    getLiveStaffPin,
+    getLiveOperatingHours,
+    getLiveRestDays,
+    getLiveServicePaused,
   } = ctx;
 
   const noopMiddleware: express.RequestHandler = (_req, _res, next) => next();
@@ -119,7 +129,13 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
     const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 90);
     const thresholdIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
     const exported = getLiveOrders()
-      .filter((o) => o && !o.isDeleted && o.status === 'completed' && (o.createdAt || '') >= thresholdIso)
+      .filter(
+        (o) =>
+          o &&
+          !o.isDeleted &&
+          (o.status === 'completed' || o.status === 'paid') &&
+          (o.createdAt || '') >= thresholdIso
+      )
       .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
     res.json({ orders: exported, count: exported.length, days });
   });
@@ -135,6 +151,7 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
     const {
       tableNumber,
       customerName,
+      customerPhone,
       customerAvatar,
       paymentMethod,
       isMember,
@@ -143,17 +160,33 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
       reservationNo,
       reservationDate,
       reservationTime,
+      pickupTime,
+      pickupDate,
       takeoutInfo,
-      source,
+      source: rawSource,
       utm_medium,
       notificationSent
     } = safePayload;
     // Replace items with sanitized ones to ensure qty/quantity are parsed
     const sanitizedItems = safePayload.items;
 
+    // Enforce staff auth for privileged POS order source (parity with Cloud Functions)
+    const PUBLIC_ORDER_SOURCES = new Set(['direct', 'google_business', 'qr', 'online_order']);
+    const isStaffReq = isLocalStaffRequest(req);
+    let source = rawSource || 'direct';
+    if (!isStaffReq) {
+      if (source === 'pos') {
+        return res.status(403).json({ error: '未授權存取：POS 訂單來源僅限已授權員工使用' });
+      }
+      if (!PUBLIC_ORDER_SOURCES.has(source)) {
+        source = 'direct';
+      }
+    }
+
     const liveOrders = getLiveOrders();
     const liveTables = getLiveTables();
     const liveMenu = getLiveMenu();
+    const liveReservations = getLiveReservations();
 
     // Clean up expired idempotency keys
     const now = Date.now();
@@ -189,20 +222,47 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
       mappedTableNumber = getMappedTableId(mappedTableNumber, liveTables);
     }
 
-    // Validate that the store is open (operating hours check)
-    // 預約專屬點餐 (reservationNo) 或 預約日期 (reservationDate) 或 外帶點餐 豁免營業時間限制
+    // Strictly verify reservationNo against liveReservations before granting closed-hours / pause exemptions
+    const ACTIVE_RES_STATUSES = new Set(['pending', 'confirmed', 'upcoming', 'seated']);
     const isTakeoutOrder = !!(takeoutInfo || isTakeoutTable(mappedTableNumber));
-    const isReservationOrder = !!(reservationNo || reservationDate);
-    if (!isReservationOrder && !isTakeoutOrder && !isStoreOpen()) {
-      return res.status(403).json({ error: '目前非廚房接單供餐時間（廚房接單時段依排程設定，門市實體營業時間請參閱公告），系統暫不開放下單點餐！' });
+    const isVerifiedReservationOrder = Boolean(
+      reservationNo &&
+      liveReservations.some(
+        (r) =>
+          (r.id === reservationNo || (r as any).reservationNo === reservationNo) &&
+          ACTIVE_RES_STATUSES.has(String(r.status || ''))
+      )
+    );
+
+    if (getLiveServicePaused?.() && !isVerifiedReservationOrder) {
+      return res.status(503).json({ error: 'PAUSED:廚房目前暫停接單中，請稍候再試或洽現場服務人員。' });
     }
 
-    // Defense-in-depth: Validate takeout pickup time format if provided
-    if (takeoutInfo?.pickupTime) {
-      const pTime = String(takeoutInfo.pickupTime).trim();
-      if (!/^\d{1,2}:\d{2}$/.test(pTime)) {
-        return res.status(400).json({ error: '預計取餐時間格式不正確，請使用 HH:mm (Invalid pickup time format)' });
+    // Enforce SSOT operating-hours pickup time validation whenever a scheduled pickup time is supplied
+    let resolvedPickupTime = takeoutInfo?.pickupTime || pickupTime || undefined;
+    let resolvedPickupDate = takeoutInfo?.pickupDate || pickupDate || undefined;
+    if (resolvedPickupTime) {
+      const pickupValidation = validateTakeoutPickupTime(
+        {
+          operatingHours: getLiveOperatingHours ? getLiveOperatingHours() : undefined,
+          restDays: getLiveRestDays ? getLiveRestDays() : undefined,
+          servicePaused: getLiveServicePaused ? getLiveServicePaused() : false,
+        },
+        resolvedPickupTime,
+        { pickupDate: resolvedPickupDate }
+      );
+      if (!pickupValidation.isValid) {
+        return res.status(400).json({
+          error: pickupValidation.error || '預計取餐時間不在營業時段內，請重新選擇有效取餐時段',
+        });
       }
+      if (pickupValidation.resolvedDate && !resolvedPickupDate) {
+        resolvedPickupDate = pickupValidation.resolvedDate;
+      }
+    }
+
+    if (!isVerifiedReservationOrder && !isTakeoutOrder && !isStoreOpen()) {
+      return res.status(403).json({ error: '目前非廚房接單供餐時間（廚房接單時段依排程設定，門市實體營業時間請參閱公告），系統暫不開放下單點餐！' });
     }
 
     // validateOrderPayload already ensures items is non-empty array
@@ -281,6 +341,14 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
       proposedId = `LM-${1000 + nextSeq}`;
     }
 
+    const finalTakeoutInfo = takeoutInfo
+      ? {
+          ...takeoutInfo,
+          ...(resolvedPickupTime ? { pickupTime: resolvedPickupTime } : {}),
+          ...(resolvedPickupDate ? { pickupDate: resolvedPickupDate } : {}),
+        }
+      : undefined;
+
     const newOrder: Order = {
       id: proposedId,
       tableNumber: mappedTableNumber,
@@ -294,8 +362,10 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
       kdsCompleted: false,
       paymentStatus: 'unpaid',
       isPaid: false,
+      isDeleted: false,
       createdAt: new Date().toISOString(),
-      customerName: customerName || '現場貴賓',
+      customerName: customerName || finalTakeoutInfo?.customerName || '現場貴賓',
+      customerPhone: customerPhone || finalTakeoutInfo?.phone || undefined,
       customerAvatar: customerAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&h=120&q=80',
       paymentMethod: paymentMethod || 'cash',
       isMember: !!isMember,
@@ -304,7 +374,9 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
       reservationNo: reservationNo || undefined,
       reservationDate: reservationDate || undefined,
       reservationTime: reservationTime || undefined,
-      takeoutInfo: takeoutInfo || undefined,
+      pickupTime: resolvedPickupTime,
+      pickupDate: resolvedPickupDate,
+      takeoutInfo: finalTakeoutInfo,
       source: source || 'direct',
       utm_medium: utm_medium || undefined,
       notificationSent: !!notificationSent
@@ -394,6 +466,16 @@ export function registerOrdersRoutes(app: express.Express, ctx: OrderRouteContex
     const order = liveOrders.find(o => o.id === id);
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
+    }
+
+    if (order.rating !== undefined && order.rating !== null) {
+      return res.status(409).json({ error: '此訂單已完成評價，無法重複修改' });
+    }
+    if (order.createdAt) {
+      const createdMs = Date.parse(order.createdAt);
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > 24 * 60 * 60 * 1000) {
+        return res.status(403).json({ error: '超過評價期限（訂單建立後 24 小時內），無法送出評價' });
+      }
     }
 
     order.rating = validation.sanitizedData.rating;
@@ -595,6 +677,44 @@ ${customerDetails}
     });
   });
 
+  // 7.6 Admin Batch Delete Orders (Local Dev Parity with Cloud Functions /api/admin/orders/batch-delete)
+  const localBatchDeleteKeys = new Map<string, number>();
+  app.post('/api/admin/orders/batch-delete', (req, res) => {
+    const targetDate = typeof req.body?.targetDate === 'string' ? req.body.targetDate.trim() : '';
+    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
+    const rawPin = req.headers?.['x-staff-pin'] || req.headers?.['X-Staff-PIN'];
+    const staffPin = typeof rawPin === 'string' ? rawPin.trim() : '';
+
+    if (!targetDate) {
+      return res.status(400).json({ error: 'Missing targetDate' });
+    }
+    if (!idempotencyKey) {
+      return res.status(400).json({ error: 'Missing idempotency key' });
+    }
+    if (getLiveStaffPin) {
+      const expectedPin = getLiveStaffPin();
+      if (!staffPin) {
+        return res.status(401).json({ error: 'Missing staff PIN' });
+      }
+      if (staffPin !== expectedPin) {
+        return res.status(401).json({ error: 'Invalid staff PIN' });
+      }
+    }
+    if (localBatchDeleteKeys.has(idempotencyKey)) {
+      return res.json({ success: true, deletedCount: localBatchDeleteKeys.get(idempotencyKey) || 0, cached: true });
+    }
+
+    const liveOrders = getLiveOrders();
+    const initialLength = liveOrders.length;
+    const retainedOrders = liveOrders.filter(o => (o.createdAt || '') >= targetDate);
+    const deletedCount = initialLength - retainedOrders.length;
+    setLiveOrders(retainedOrders);
+    localBatchDeleteKeys.set(idempotencyKey, deletedCount);
+    saveStateToDisk();
+
+    return res.json({ success: true, deletedCount });
+  });
+
   // 8. Update Table Number
   app.put('/api/orders/:id/table-number', (req, res) => {
     const { id } = req.params;
@@ -705,35 +825,49 @@ ${customerDetails}
     if (order.tableNumber) {
       const tblId = String(order.tableNumber).trim();
       const tb = liveTables.find(t => t.id.toString().trim() === tblId);
+      let tableSettled = false;
       if (tb) {
         if (order.isPaid) {
           if (!isTakeoutTable(tblId) && tblId !== '') {
-            const unpaidSiblings = liveOrders.filter(o => String(o.tableNumber).trim() === tblId && !o.isPaid && o.status !== 'cancelled' && o.id !== id);
+            const unpaidSiblings = liveOrders.filter(o =>
+              parseTableIds(o.tableNumber).includes(tblId) && !o.isPaid && o.status !== 'cancelled' && !o.isDeleted && o.id !== id
+            );
             if (unpaidSiblings.length === 0) {
               tb.status = 'cleaning';
               tb.preservedFor = '';
+              tb.preservedSource = undefined;
               tb.cleaningStartedAt = new Date().toISOString();
+              tableSettled = true;
             }
           } else {
             tb.status = 'available';
             tb.preservedFor = '';
+            tb.preservedSource = undefined;
             tb.cleaningStartedAt = null;
           }
         } else {
           tb.status = 'pending_checkout';
         }
       }
-      if (order.isPaid) {
+      if (order.isPaid && tableSettled) {
         const todayStr = getTaiwanDateString();
-        const resIdx = liveReservations.findIndex(r =>
-          (order.reservationNo && (r.id === order.reservationNo || (r as any).reservationNo === order.reservationNo)) ||
-          (String(r.tableNumber).trim() === tblId && (r.status === 'pending' || r.status === 'seated' || r.status === 'upcoming' || r.status === 'confirmed') && r.date === todayStr)
-        );
-        if (resIdx > -1) {
-          const [deletedRes] = liveReservations.splice(resIdx, 1);
-          console.log(`[Checkout Cleanup] Deleted reservation ${deletedRes.id} upon order checkout.`);
-          if (firestoreDb) {
-            deleteDoc(doc(firestoreDb, 'reservations', deletedRes.id)).catch(err => console.error('[Firebase] Failed to delete checkout reservation:', err));
+        for (const r of liveReservations) {
+          const isMatchedResNo = Boolean(order.reservationNo && (r.id === order.reservationNo || (r as any).reservationNo === order.reservationNo));
+          const resTables = parseTableIds(r.tableNumber);
+          const isMatchedSeated = r.status === 'seated' && r.date === todayStr && resTables.includes(tblId);
+          if (!isMatchedResNo && !isMatchedSeated) continue;
+
+          // Only mark multi-table reservation completed once ALL its tables have 0 remaining unpaid orders
+          const hasUnpaidOnAnyTable = resTables.some(rTbl =>
+            liveOrders.some(o =>
+              parseTableIds(o.tableNumber).includes(rTbl) && !o.isPaid && o.status !== 'cancelled' && !o.isDeleted && o.id !== id
+            )
+          );
+          if (!hasUnpaidOnAnyTable) {
+            r.status = 'completed';
+            if (firestoreDb) {
+              setDoc(doc(firestoreDb, 'reservations', r.id), r).catch(err => console.error('[Firebase] Failed to complete checkout reservation:', err));
+            }
           }
         }
       }
@@ -831,38 +965,66 @@ ${customerDetails}
         order.total = pricing.total;
 
         if (order.tableNumber && !isTakeoutTable(String(order.tableNumber))) {
-          tableSet.add(String(order.tableNumber).trim());
-        }
-
-        // Clean up linked reservation
-        if (order.reservationNo) {
-          const resIdx = liveReservations.findIndex(r => r.id === order.reservationNo || (r as any).reservationNo === order.reservationNo);
-          if (resIdx > -1) {
-            const [deletedRes] = liveReservations.splice(resIdx, 1);
-            console.log(`[Bulk Checkout Cleanup] Deleted reservation ${deletedRes.id} upon bulk order checkout.`);
-            if (firestoreDb) {
-              deleteDoc(doc(firestoreDb, 'reservations', deletedRes.id)).catch(err => console.error('[Firebase] Failed to delete checkout reservation:', err));
-            }
-          }
+          parseTableIds(String(order.tableNumber)).forEach((tid) => tableSet.add(tid));
         }
       }
 
       // 2. Smart Table Status Release: Check remaining unpaid orders per table
+      const clearedTableIds = new Set<string>();
       for (const tblId of tableSet) {
         const tb = liveTables.find(t => t.id.toString().trim() === tblId);
         if (tb) {
           const hasOtherUnpaid = liveOrders.some(o =>
-            String(o.tableNumber).trim() === tblId &&
+            parseTableIds(o.tableNumber).includes(tblId) &&
             !o.isPaid &&
             o.status !== 'cancelled' &&
+            !o.isDeleted &&
             !orderIds.includes(o.id)
           );
 
           if (!hasOtherUnpaid) {
             tb.status = 'cleaning';
             tb.preservedFor = '';
+            tb.preservedSource = undefined;
             tb.mergedWith = '';
             tb.cleaningStartedAt = new Date().toISOString();
+            clearedTableIds.add(tblId);
+          }
+        }
+      }
+
+      // 2.1 Transition matching seated / linked reservations to 'completed' (preserves history; multi-table safe)
+      const todayStr = getTaiwanDateString();
+      const linkedResNos = new Set(
+        orderIds
+          .map((oid) => liveOrders.find((o) => o.id === oid)?.reservationNo)
+          .filter((n): n is string => Boolean(n))
+      );
+      for (const r of liveReservations) {
+        const resTables = parseTableIds(r.tableNumber);
+        const matchesResNo = linkedResNos.has(r.id) || (r.reservationNo ? linkedResNos.has(r.reservationNo) : false);
+        const matchesClearedSeated =
+          r.status === 'seated' &&
+          r.date === todayStr &&
+          resTables.some((tid) => clearedTableIds.has(tid));
+        if (!matchesResNo && !matchesClearedSeated) continue;
+
+        const hasUnpaidOnAnyTable = resTables.some((rTbl) =>
+          liveOrders.some(
+            (o) =>
+              parseTableIds(o.tableNumber).includes(rTbl) &&
+              !o.isPaid &&
+              o.status !== 'cancelled' &&
+              !o.isDeleted &&
+              !orderIds.includes(o.id)
+          )
+        );
+        if (!hasUnpaidOnAnyTable) {
+          r.status = 'completed';
+          if (firestoreDb) {
+            setDoc(doc(firestoreDb, 'reservations', r.id), r).catch((err) =>
+              console.error('[Firebase] Failed to complete bulk checkout reservation:', err)
+            );
           }
         }
       }
@@ -1100,9 +1262,10 @@ ${customerDetails}
 
     const promoDiscount = calculatePromoDiscount(verifiedItems);
     const verifiedPricing = orderCalculationService.calculateOrderPricing({
-      ...order,
       items: verifiedItems,
-      discount: promoDiscount
+      paymentMethod: order.paymentMethod,
+      discount: promoDiscount,
+      isPaid: false
     } as any, liveMenu);
 
     order.subtotal = verifiedPricing.subtotal;

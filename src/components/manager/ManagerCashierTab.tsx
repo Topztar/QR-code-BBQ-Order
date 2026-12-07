@@ -5,8 +5,9 @@ import { CashierOrderDetailPanel } from './cashier/CashierOrderDetailPanel';
 import { CashierOrderSidebar } from './cashier/CashierOrderSidebar';
 import { CashierFloorPlan } from './cashier/CashierFloorPlan';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
-import { orderCalculationService } from '@sabay/shared';
+import { orderCalculationService, parseTableIds } from '@sabay/shared';
 import { isReservationUpcoming } from '../../context/RestaurantDataContext';
+import { isTakeoutOrder } from '../../utils/orderUtils';
 
 import {
   Calendar, Check, Clock, Coins, Copy, Phone, Unlock, User
@@ -32,9 +33,6 @@ export interface ManagerCashierTabProps {
 
   // --- 操作 Handler ---
   handleManualOpenDrawer: () => void;
-  handleTableMouseDown?: (e: React.MouseEvent, tableId: string) => void;
-  handleTableTouchStart?: (e: React.TouchEvent, tableId: string) => void;
-  handleFineTunePosition?: (dx: number, dy: number) => Promise<void>;
   triggerEditTableMode: (table: TableConfig) => void;
   triggerAddReservationMode: () => void;
   triggerEditReservationMode: (res: Reservation) => void;
@@ -63,7 +61,6 @@ export interface ManagerCashierTabProps {
 
   // --- Computed / Derived ---
   getPanelWidthClass: (w?: number) => string;
-  localTablePositions?: Record<string, { x: number; y: number }>;
   setCheckoutSuccessData?: (data: any) => void;
   staffPin?: string;
   confirmActionModal?: any;
@@ -81,16 +78,12 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
   const {
     currentLang, orders, menuItems, tables, categories: _categories, reservations,
     minSpend, isOpen, handleManualOpenDrawer,
-    handleTableMouseDown = tableLayout.handleTableMouseDown,
-    handleTableTouchStart = tableLayout.handleTableTouchStart,
-    handleFineTunePosition = tableLayout.handleFineTunePosition,
     triggerEditTableMode,
     triggerAddReservationMode, triggerEditReservationMode,
     onUpdateTableNumber, onDeleteOrder, onUpdateTableStatus,
     onEditReservation, onDeleteReservation, onDeleteTable,
     onUpdateOrderItems, onPayOrder, onBulkPayOrders,
     getPanelWidthClass,
-    localTablePositions = tableLayout.localTablePositions,
     setCheckoutSuccessData, staffPin,
     confirmActionModal: _confirmActionModal, setConfirmActionModal
   } = props;
@@ -183,7 +176,7 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
     }
     
     const curTableId = cashierSelectedOrder.tableNumber;
-    if (!curTableId || String(curTableId || '').includes('外帶')) {
+    if (!curTableId || isTakeoutOrder(cashierSelectedOrder)) {
       return { 
         sameTableOrders: [cashierSelectedOrder], 
         allConnectedOrders: [cashierSelectedOrder], 
@@ -221,7 +214,7 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
     if (!cashierSelectedOrder) return [];
     
     const curTableId = cashierSelectedOrder.tableNumber;
-    if (!curTableId || String(curTableId || '').includes('外帶')) {
+    if (!curTableId || isTakeoutOrder(cashierSelectedOrder)) {
       return [cashierSelectedOrder];
     }
     
@@ -306,6 +299,31 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
     cashierPaymentMethod,
     menuItems
   ]);
+
+  // Req 4 Option B (SSOT Read-Side Projection): project scheduled online takeout orders from orders SSOT
+  const scheduledTakeoutOrders = useMemo(() => {
+    return (orders || [])
+      .filter(
+        o =>
+          o.isDeleted !== true &&
+          o.status !== 'cancelled' &&
+          isTakeoutOrder(o) &&
+          Boolean(
+            o.takeoutInfo?.customerName ||
+            o.takeoutInfo?.phone ||
+            o.takeoutInfo?.pickupTime ||
+            o.pickupTime
+          )
+      )
+      .sort((a, b) => {
+        const dateA = a.takeoutInfo?.pickupDate || a.pickupDate || (a.createdAt ? a.createdAt.slice(0, 10) : '');
+        const dateB = b.takeoutInfo?.pickupDate || b.pickupDate || (b.createdAt ? b.createdAt.slice(0, 10) : '');
+        if (dateA !== dateB) return dateB.localeCompare(dateA);
+        const timeA = a.takeoutInfo?.pickupTime || a.pickupTime || '';
+        const timeB = b.takeoutInfo?.pickupTime || b.pickupTime || '';
+        return timeA.localeCompare(timeB);
+      });
+  }, [orders]);
 
   useEffect(() => {
     if (cashierCalculatedTotals) {
@@ -397,7 +415,7 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
             )}
 
               {/* ==================== MOVED RESERVATIONS & TABLE MANAGEMENT SECTION ==================== */}
-              <div className="space-y-6 mt-6 border-t border-white/10 pt-6">
+              <div className="lg:col-span-12 space-y-6 mt-6 border-t border-white/10 pt-6">
                 {/* 📍 Google 商家線上點餐與預約訂位審查獨立連結專區 (Google Business Profile Place Actions Dedicated Links) */}
                 <div className="bg-gradient-to-br from-zinc-900 via-[#161616] to-zinc-950 border border-emerald-500/30 rounded-2xl p-5 space-y-4 shadow-xl text-left font-sans">
                   <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-white/10 pb-3">
@@ -538,6 +556,7 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[
                         { key: 'all', label: '🔍 全部預約 All' },
+                        { key: 'takeout_scheduled', label: '🛍️ 線上外帶預約' },
                         { key: 'pending', label: '⏳ 待確認' },
                         { key: 'upcoming', label: '⚡ 即將到來' },
                         { key: 'confirmed', label: '🟢 已確認' },
@@ -545,7 +564,13 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                         { key: 'completed', label: '✅ 已完成 / 已結帳' },
                         { key: 'cancelled', label: '🔴 已取消' },
                       ].map(filter => {
-                        const count = (reservations || []).filter(r => filter.key === 'all' || r.status === filter.key).length;
+                        const count = filter.key === 'all'
+                          ? (reservations || []).length + scheduledTakeoutOrders.length
+                          : filter.key === 'takeout_scheduled'
+                            ? scheduledTakeoutOrders.length
+                            : filter.key === 'upcoming'
+                              ? (reservations || []).filter(r => isReservationUpcoming(r)).length
+                              : (reservations || []).filter(r => r.status === filter.key).length;
                         return (
                           <button
                             key={filter.key}
@@ -570,13 +595,19 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                   </div>
 
                   {(() => {
-                    const filteredListForBatch = (reservations || []).filter(
-                      r => selectedCalendarStatusFilter === 'all'
-                        ? true
-                        : selectedCalendarStatusFilter === 'upcoming'
-                        ? isReservationUpcoming(r)
-                        : r.status === selectedCalendarStatusFilter
-                    );
+                    const filteredListForBatch = selectedCalendarStatusFilter === 'takeout_scheduled'
+                      ? []
+                      : (reservations || []).filter(
+                          r => selectedCalendarStatusFilter === 'all'
+                            ? true
+                            : selectedCalendarStatusFilter === 'upcoming'
+                            ? isReservationUpcoming(r)
+                            : r.status === selectedCalendarStatusFilter
+                        );
+                    const displayedTakeoutOrders =
+                      selectedCalendarStatusFilter === 'all' || selectedCalendarStatusFilter === 'takeout_scheduled'
+                        ? scheduledTakeoutOrders
+                        : [];
                     const filteredPendingList = filteredListForBatch.filter(r => r.status === 'pending');
                     const isAllPendingSelected = filteredPendingList.length > 0 && filteredPendingList.every(r => selectedResIds.includes(r.id));
                     const isSomePendingSelected = filteredPendingList.length > 0 && filteredPendingList.some(r => selectedResIds.includes(r.id)) && !isAllPendingSelected;
@@ -691,19 +722,23 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                             </thead>
                             <tbody className="divide-y divide-white/5">
                               {(() => {
-                                if (filteredListForBatch.length === 0) {
+                                if (filteredListForBatch.length === 0 && displayedTakeoutOrders.length === 0) {
                                   return (
                                     <tr>
                                       <td colSpan={8} className="p-6 text-center text-zinc-500 font-medium font-sans animate-fadeIn">
                                         {selectedCalendarStatusFilter === 'all'
                                           ? '目前尚無存檔之顧客預訂記錄。您可以點選上方按鈕新增第一筆預訂！'
                                           : `目前尚無符合「${
-                                              selectedCalendarStatusFilter === 'pending'
+                                              selectedCalendarStatusFilter === 'takeout_scheduled'
+                                                ? '線上外帶預約'
+                                                : selectedCalendarStatusFilter === 'pending'
                                                 ? '待確認'
                                                 : selectedCalendarStatusFilter === 'upcoming'
                                                 ? '即將到來'
+                                                : selectedCalendarStatusFilter === 'confirmed'
+                                                ? '已確認'
                                                 : selectedCalendarStatusFilter === 'seated'
-                                                ? '已確認/已就座'
+                                                ? '已就座'
                                                 : selectedCalendarStatusFilter === 'completed'
                                                 ? '已完成/已結帳'
                                                 : '已取消'
@@ -712,7 +747,85 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                     </tr>
                                   );
                                 }
-                                return filteredListForBatch
+                                return (
+                                  <>
+                                    {displayedTakeoutOrders.map((tOrder) => {
+                                      const pDate = tOrder.takeoutInfo?.pickupDate || tOrder.pickupDate || (tOrder.createdAt ? tOrder.createdAt.slice(0, 10) : '今日');
+                                      const pTime = tOrder.takeoutInfo?.pickupTime || tOrder.pickupTime || '即刻取餐';
+                                      const itemCount = (tOrder.items || []).reduce((acc, it) => acc + (it.qty || 1), 0);
+                                      return (
+                                        <tr key={`takeout-${tOrder.id}`} className="bg-purple-950/15 hover:bg-purple-950/25 transition">
+                                          <td className="p-3 text-center w-[50px] whitespace-nowrap">
+                                            <input
+                                              type="checkbox"
+                                              disabled
+                                              checked={false}
+                                              className="w-4 h-4 rounded border-zinc-800 bg-zinc-900/20 text-zinc-650 opacity-20 cursor-not-allowed"
+                                              title="線上外帶預約不佔客席，不參與內用批次帶位"
+                                            />
+                                          </td>
+                                          <td className="p-3 min-w-[140px]">
+                                            <span className="font-bold text-white block">
+                                              {tOrder.takeoutInfo?.customerName || tOrder.customerName || '線上外帶顧客'}
+                                            </span>
+                                            <span className="text-[10px] text-amber-300/90 font-mono">
+                                              {tOrder.takeoutInfo?.phone || tOrder.customerPhone || '未留電話'}
+                                            </span>
+                                          </td>
+                                          <td className="p-3 min-w-[120px] whitespace-nowrap">
+                                            <span className="text-white block font-semibold">{pDate}</span>
+                                            <span className="text-[10px] text-purple-300 font-mono font-bold bg-purple-500/20 border border-purple-500/30 px-1.5 py-0.5 rounded-md inline-block mt-0.5">
+                                              {pTime}
+                                            </span>
+                                          </td>
+                                          <td className="p-3 min-w-[100px] whitespace-nowrap">
+                                            <span className="font-bold text-purple-200 bg-purple-600/25 border border-purple-500/40 px-2 py-0.5 rounded text-[10px]">
+                                              🛍️ 外帶自取・不佔客席
+                                            </span>
+                                          </td>
+                                          <td className="p-3 min-w-[100px] whitespace-nowrap">
+                                            <span className="text-zinc-400 text-[11px]">外帶（不佔席）</span>
+                                          </td>
+                                          <td className="p-3 min-w-[160px] max-w-xs truncate" title={tOrder.quickNotes || `訂單 #${tOrder.id}`}>
+                                            <span className="text-zinc-300">
+                                              #{tOrder.id} · 共 {itemCount} 件{tOrder.quickNotes ? ` · ${tOrder.quickNotes}` : ''}
+                                            </span>
+                                          </td>
+                                          <td className="p-3 min-w-[120px] whitespace-nowrap">
+                                            {tOrder.isPaid || tOrder.status === 'paid' ? (
+                                              <span className="bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 px-2 py-0.5 rounded-md font-sans font-bold text-[10px] inline-block">✅ 已結帳</span>
+                                            ) : tOrder.status === 'completed' ? (
+                                              <span className="bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 px-2 py-0.5 rounded-md font-sans font-bold text-[10px] inline-block">✨ 廚房已備妥</span>
+                                            ) : tOrder.status === 'preparing' ? (
+                                              <span className="bg-blue-500/10 border border-blue-500/20 text-blue-400 px-2 py-0.5 rounded-md font-sans font-bold text-[10px] inline-block">👨‍🍳 備餐製作中</span>
+                                            ) : (
+                                              <span className="bg-amber-500/10 border border-amber-500/20 text-amber-400 px-2 py-0.5 rounded-md font-sans font-bold text-[10px] inline-block">⏳ 待接單/製作</span>
+                                            )}
+                                          </td>
+                                          <td className="p-3 min-w-[160px] text-center">
+                                            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px]">
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenTakeoutDetailModal(tOrder)}
+                                                className="px-2 py-1 bg-purple-600/20 hover:bg-purple-600/40 text-purple-200 border border-purple-500/30 font-bold rounded transition active:scale-95 cursor-pointer"
+                                              >
+                                                📋 查看明細
+                                              </button>
+                                              {!tOrder.isPaid && tOrder.status !== 'paid' && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setSelectedCashierOrderId(tOrder.id)}
+                                                  className="px-2 py-1 bg-[#E5B453] hover:bg-amber-400 text-slate-950 font-black rounded transition active:scale-95 cursor-pointer"
+                                                >
+                                                  ⚡ 前往結帳
+                                                </button>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                    {filteredListForBatch
                                   .sort((a, b) => {
                                     const dateCompare = a.date.localeCompare(b.date);
                                     if (dateCompare !== 0) return dateCompare;
@@ -807,10 +920,13 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                                       type="button"
                                                       onClick={async () => {
                                                         if (onEditReservation) {
-                                                          await onEditReservation(res.id, { status: 'seated' });
+                                                          await onEditReservation(res.id, { status: 'seated', seatedAt: new Date().toISOString() });
                                                         }
                                                         if (onUpdateTableStatus) {
-                                                          await onUpdateTableStatus(res.tableNumber, { status: 'in_use', preservedFor: '' });
+                                                          const tableIds = parseTableIds(res.tableNumber);
+                                                          await Promise.all(
+                                                            tableIds.map(tid => onUpdateTableStatus(tid, { status: 'in_use', preservedFor: '' }))
+                                                          );
                                                         }
                                                       }}
                                                       className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold rounded transition active:scale-90 cursor-pointer"
@@ -827,9 +943,13 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                                   if (onEditReservation) {
                                                     await onEditReservation(res.id, { status: 'cancelled' });
                                                   }
-                                                  const targetTableObj = tables.find(t => t.id === res.tableNumber);
-                                                  if (targetTableObj && targetTableObj.status === 'preserved' && onUpdateTableStatus) {
-                                                    await onUpdateTableStatus(res.tableNumber, { status: 'available', preservedFor: '' });
+                                                  if (onUpdateTableStatus) {
+                                                    const tableIds = parseTableIds(res.tableNumber);
+                                                    await Promise.all(
+                                                      tableIds
+                                                        .filter(tid => tables.find(t => t.id === tid)?.status === 'preserved')
+                                                        .map(tid => onUpdateTableStatus(tid, { status: 'available', preservedFor: '' }))
+                                                    );
                                                   }
                                                 }}
                                                 className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded transition active:scale-90 cursor-pointer"
@@ -846,7 +966,10 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                                   await onEditReservation(res.id, { status: 'completed' });
                                                 }
                                                 if (onUpdateTableStatus && res.tableNumber) {
-                                                  await onUpdateTableStatus(res.tableNumber, { status: 'available', preservedFor: '' });
+                                                  const tableIds = parseTableIds(res.tableNumber);
+                                                  await Promise.all(
+                                                    tableIds.map(tid => onUpdateTableStatus(tid, { status: 'available', preservedFor: '' }))
+                                                  );
                                                 }
                                               }}
                                               className="px-2 py-1 bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold rounded transition active:scale-90 cursor-pointer"
@@ -860,12 +983,14 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                               <button
                                                 type="button"
                                                 onClick={async () => {
-                                                  const targetTable = res.tableNumber;
+                                                  const tableIds = parseTableIds(res.tableNumber);
                                                   if (onDeleteReservation) {
                                                     await onDeleteReservation(res.id);
                                                   }
-                                                  if (targetTable && onUpdateTableStatus) {
-                                                    await onUpdateTableStatus(targetTable, { status: 'available', preservedFor: '' });
+                                                  if (tableIds.length > 0 && onUpdateTableStatus) {
+                                                    await Promise.all(
+                                                      tableIds.map(tid => onUpdateTableStatus(tid, { status: 'available', preservedFor: '' }))
+                                                    );
                                                   }
                                                   setReservationToDeleteId(null);
                                                 }}
@@ -902,7 +1027,9 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                         </div>
                                       </td>
                                     </tr>
-                                  ))
+                                  ))}
+                                  </>
+                                );
                               })()}
                             </tbody>
                           </table>
@@ -913,10 +1040,20 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                 </div>
                 <CashierFloorPlan
                   tables={tables}
-                  localTablePositions={localTablePositions}
-                  handleTableMouseDown={handleTableMouseDown}
-                  handleTableTouchStart={handleTableTouchStart}
-                  handleFineTunePosition={handleFineTunePosition}
+                  tableLayoutMode={tableLayout.tableLayoutMode}
+                  setTableLayoutMode={tableLayout.setTableLayoutMode}
+                  snapToGrid={tableLayout.snapToGrid}
+                  setSnapToGrid={tableLayout.setSnapToGrid}
+                  gridSize={tableLayout.gridSize}
+                  setGridSize={tableLayout.setGridSize}
+                  isTableLayoutLocked={tableLayout.isTableLayoutLocked}
+                  setIsTableLayoutLocked={tableLayout.setIsTableLayoutLocked}
+                  selectedFineTuneTableId={tableLayout.selectedFineTuneTableId}
+                  setSelectedFineTuneTableId={tableLayout.setSelectedFineTuneTableId}
+                  localTablePositions={tableLayout.localTablePositions}
+                  handleTableMouseDown={tableLayout.handleTableMouseDown}
+                  handleTableTouchStart={tableLayout.handleTableTouchStart}
+                  handleFineTunePosition={tableLayout.handleFineTunePosition}
                   triggerEditTableMode={triggerEditTableMode}
                   onUpdateTableStatus={onUpdateTableStatus}
                   onDeleteTable={onDeleteTable}
@@ -983,7 +1120,13 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                       <div>
                         <div className="text-[11px] text-zinc-400 font-medium">預約取餐時間 (Pickup Time)</div>
                         <div className="font-black text-[#E5B453] font-mono text-base">
-                          {takeoutDetailModalOrder.pickupTime || '即刻取餐 (隨到隨取)'}
+                          {(() => {
+                            const pDate = takeoutDetailModalOrder.takeoutInfo?.pickupDate || takeoutDetailModalOrder.pickupDate;
+                            const pTime = takeoutDetailModalOrder.takeoutInfo?.pickupTime || takeoutDetailModalOrder.pickupTime;
+                            if (pDate && pTime) return `${pDate} ${pTime}`;
+                            if (pTime) return pTime;
+                            return '即刻取餐 (隨到隨取)';
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -1077,14 +1220,23 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
                                 x{item.qty || 1}
                               </span>
                             </div>
-                            {(item as any).customizations && (
-                              <div className="text-[11px] text-zinc-400 space-x-2">
-                                {(item as any).customizations.spiciness && <span>🌶️ {(item as any).customizations.spiciness}</span>}
-                                {(item as any).customizations.soupBase && <span>🥣 {(item as any).customizations.soupBase}</span>}
-                                {(item as any).customizations.noodleType && <span>🍜 {(item as any).customizations.noodleType}</span>}
-                                {(item as any).customizations.notes && <span className="text-amber-300">({(item as any).customizations.notes})</span>}
-                              </div>
-                            )}
+                            {(() => {
+                              const cust: any = item.customization || (item as any).customizations;
+                              if (!cust) return null;
+                              const hasContent = cust.spiciness || cust.soupBase || cust.noodleType || cust.notes || (Array.isArray(cust.selectedAddOns) && cust.selectedAddOns.length > 0);
+                              if (!hasContent) return null;
+                              return (
+                                <div className="text-[11px] text-zinc-400 space-x-2">
+                                  {cust.spiciness ? <span>🌶️ {cust.spiciness}</span> : null}
+                                  {cust.soupBase ? <span>🥣 {cust.soupBase}</span> : null}
+                                  {cust.noodleType ? <span>🍜 {cust.noodleType}</span> : null}
+                                  {Array.isArray(cust.selectedAddOns) && cust.selectedAddOns.length > 0 && (
+                                    <span>➕ {cust.selectedAddOns.map((a: any) => typeof a === 'string' ? a : (a.name?.zh || a.name || '')).filter(Boolean).join(', ')}</span>
+                                  )}
+                                  {cust.notes ? <span className="text-amber-300">({cust.notes})</span> : null}
+                                </div>
+                              );
+                            })()}
                           </div>
                           <div className="text-right shrink-0 font-mono">
                             <div className="font-bold text-white">NT$ {itemSubtotal.toLocaleString()}</div>

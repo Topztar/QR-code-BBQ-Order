@@ -7,12 +7,11 @@ import fs from 'fs';
 import path from 'path';
 import {
   orderCalculationService,
-  computeDishDeductions,
   calculateEarnedPoints,
   isTakeoutTable,
   getMappedTableId,
 } from '@sabay/shared';
-import { validateOrderPayload, validateRatingPayload } from '../functions/src/validators';
+import { validateRatingPayload } from '../functions/src/validators';
 import { addRequestToQueue, clearOfflineQueue, getOfflineQueue, processOfflineQueue } from '../src/lib/offlineQueue';
 import { registerOrdersRoutes as registerLocalOrdersRoutes } from '../src/server/routes/orders';
 import { registerMembersRoutes as registerCloudMembersRoutes } from '../functions/src/routes/members';

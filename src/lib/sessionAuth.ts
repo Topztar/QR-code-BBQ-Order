@@ -1,18 +1,44 @@
 import { apiFetch } from './api';
 
+const migrateLegacyLocalStorageToken = (): string | null => {
+  try {
+    const legacyToken = localStorage.getItem('sabay_jwt_token');
+    const legacyAuth = localStorage.getItem('sabay-staff-auth');
+    if (legacyToken) {
+      sessionStorage.setItem('staff_token', legacyToken);
+      sessionStorage.setItem('sabay_jwt_token', legacyToken);
+      if (legacyAuth === 'true') {
+        sessionStorage.setItem('sabay-staff-auth', 'true');
+      }
+    }
+    if (legacyToken !== null || legacyAuth !== null) {
+      localStorage.removeItem('sabay_jwt_token');
+      localStorage.removeItem('sabay-staff-auth');
+      localStorage.removeItem('staff_token');
+    }
+    return legacyToken;
+  } catch {
+    return null;
+  }
+};
+
 export const sessionAuth = {
   getToken: () => {
     try {
-      return localStorage.getItem('sabay_jwt_token') || sessionStorage.getItem('staff_token');
+      const sessionToken = sessionStorage.getItem('sabay_jwt_token') || sessionStorage.getItem('staff_token');
+      if (sessionToken) return sessionToken;
+      return migrateLegacyLocalStorageToken();
     } catch { return null; }
   },
   setToken: (token: string) => {
     try {
-      localStorage.setItem('sabay_jwt_token', token);
-      localStorage.setItem('sabay-staff-auth', 'true');
+      // Store staff JWT in sessionStorage only so shared tablets/browsers never leak credentials across sessions
       sessionStorage.setItem('staff_token', token);
       sessionStorage.setItem('sabay_jwt_token', token);
       sessionStorage.setItem('sabay-staff-auth', 'true');
+      localStorage.removeItem('sabay_jwt_token');
+      localStorage.removeItem('sabay-staff-auth');
+      localStorage.removeItem('staff_token');
     } catch {}
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sabay_auth_changed', { detail: { isAuthenticated: true } }));
@@ -22,6 +48,9 @@ export const sessionAuth = {
     try {
       localStorage.removeItem('sabay_jwt_token');
       localStorage.removeItem('sabay-staff-auth');
+      localStorage.removeItem('staff_token');
+      localStorage.removeItem('sabay-staff-active-tab');
+      localStorage.removeItem('sabay-staff-subtab');
       sessionStorage.removeItem('staff_token');
       sessionStorage.removeItem('sabay_jwt_token');
       sessionStorage.removeItem('sabay-staff-auth');
@@ -34,8 +63,15 @@ export const sessionAuth = {
   },
   isAuthenticated: () => {
     try {
-      const hasToken = !!localStorage.getItem('sabay_jwt_token') || !!sessionStorage.getItem('staff_token');
-      const hasAuth = localStorage.getItem('sabay-staff-auth') === 'true' || sessionStorage.getItem('sabay-staff-auth') === 'true';
+      let hasToken = !!sessionStorage.getItem('sabay_jwt_token') || !!sessionStorage.getItem('staff_token');
+      let hasAuth = sessionStorage.getItem('sabay-staff-auth') === 'true';
+      if (!hasToken) {
+        const migrated = migrateLegacyLocalStorageToken();
+        if (migrated) {
+          hasToken = true;
+          hasAuth = sessionStorage.getItem('sabay-staff-auth') === 'true';
+        }
+      }
       return hasAuth && hasToken;
     } catch { return false; }
   },

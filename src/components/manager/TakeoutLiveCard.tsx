@@ -77,7 +77,12 @@ export const TakeoutLiveCard: React.FC<TakeoutLiveCardProps> = React.memo(({
               <span>預訂取餐:</span>
             </span>
             <span className="font-mono font-black text-[#E5B453] bg-[#E5B453]/10 px-1.5 py-0.2 rounded border border-[#E5B453]/20">
-              {tOrder.pickupTime || '即刻取餐'}
+              {(() => {
+                const pDate = tOrder.takeoutInfo?.pickupDate || tOrder.pickupDate;
+                const pTime = tOrder.takeoutInfo?.pickupTime || tOrder.pickupTime;
+                if (pDate && pTime) return `${pDate} ${pTime}`;
+                return pTime || '即刻取餐';
+              })()}
             </span>
           </div>
           <div className="flex items-center justify-between pt-1 border-t border-white/5 text-[11px]">
