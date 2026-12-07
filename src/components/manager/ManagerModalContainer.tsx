@@ -3,12 +3,12 @@ import { DishFormModal } from './modals/DishFormModal';
 import { CategoryFormModal } from './modals/CategoryFormModal';
 import { TableSettingModal } from './modals/TableSettingModal';
 import { ReservationSettingModal } from './modals/ReservationSettingModal';
-import { QuickRestockModal } from './modals/QuickRestockModal';
 import { ConfirmActionModal } from './modals/ConfirmActionModal';
 import { AdjustPointsModal } from './modals/AdjustPointsModal';
 import { AddMemberModal } from './modals/AddMemberModal';
 import { BulkDeleteOrdersModal } from './modals/BulkDeleteOrdersModal';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 import { Category, Ingredient, TableConfig, Reservation } from '../../types';
 import { resolveCategoryId, resolveCategoryMultilingualNames } from '../../utils/i18n';
 
@@ -28,8 +28,8 @@ export interface ManagerModalContainerProps {
   onAddReservation?: (reservation: Omit<Reservation, 'id' | 'createdAt'>) => Promise<{ success: boolean; error?: string }>;
   onEditReservation?: (id: string, updates: Partial<Reservation>) => Promise<{ success: boolean; error?: string }>;
 
-  onRestock: (id: string, amount: number) => Promise<void>;
   checkoutSuccessData: any;
+  setCheckoutSuccessData?: (data: any) => void;
   handleSavePointsAdjustment: (amount: number) => { success: boolean; error?: string } | Promise<{ success: boolean; error?: string }>;
   loadMembers: () => void | Promise<void>;
   handleBulkDeleteOrders: (thresholdDate: string) => void | Promise<void>;
@@ -41,7 +41,7 @@ export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
   globalRules, categories, ingredients, tables, reservations,
   onAddMenuItem, onEditMenuItem, onAddCategory, onEditCategory,
   onAddTable, onEditTable, onAddReservation, onEditReservation,
-  onRestock, checkoutSuccessData, handleSavePointsAdjustment, loadMembers,
+  checkoutSuccessData, setCheckoutSuccessData, handleSavePointsAdjustment, loadMembers,
   handleBulkDeleteOrders, handleExportOrdersReport, isBulkDeleting
 }) => {
   const {
@@ -49,12 +49,34 @@ export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
     isCatFormOpen, setIsCatFormOpen, editingCategory,
     isTableFormOpen, setIsTableFormOpen, editingTableObj,
     isResFormOpen, setIsResFormOpen, editingResObj,
-    quickRestockItem, setQuickRestockItem,
     confirmActionModal, setConfirmActionModal,
     adjustPointsModal, setAdjustPointsModal,
     addMemberModalOpen, setAddMemberModalOpen,
     showBulkDeleteOrdersModal, setShowBulkDeleteOrdersModal
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      isDishFormOpen: s.isDishFormOpen,
+      setIsDishFormOpen: s.setIsDishFormOpen,
+      editingItem: s.editingItem,
+      isCatFormOpen: s.isCatFormOpen,
+      setIsCatFormOpen: s.setIsCatFormOpen,
+      editingCategory: s.editingCategory,
+      isTableFormOpen: s.isTableFormOpen,
+      setIsTableFormOpen: s.setIsTableFormOpen,
+      editingTableObj: s.editingTableObj,
+      isResFormOpen: s.isResFormOpen,
+      setIsResFormOpen: s.setIsResFormOpen,
+      editingResObj: s.editingResObj,
+      confirmActionModal: s.confirmActionModal,
+      setConfirmActionModal: s.setConfirmActionModal,
+      adjustPointsModal: s.adjustPointsModal,
+      setAdjustPointsModal: s.setAdjustPointsModal,
+      addMemberModalOpen: s.addMemberModalOpen,
+      setAddMemberModalOpen: s.setAddMemberModalOpen,
+      showBulkDeleteOrdersModal: s.showBulkDeleteOrdersModal,
+      setShowBulkDeleteOrdersModal: s.setShowBulkDeleteOrdersModal,
+    }))
+  );
 
   const [catError, setCatError] = useState<string | null>(null);
   const [tableError, setTableError] = useState<string | null>(null);
@@ -173,12 +195,52 @@ export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
         onEditReservation={onEditReservation}
       />
 
-      <QuickRestockModal
-        item={quickRestockItem}
-        onClose={() => setQuickRestockItem(null)}
-        onRestock={onRestock}
-        checkoutSuccessData={checkoutSuccessData}
-      />
+      {checkoutSuccessData && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-50 max-w-sm w-full bg-[#121212] border border-emerald-500/40 rounded-2xl p-4 shadow-2xl text-xs font-sans text-left space-y-2"
+          id="checkout-success-banner"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-2">
+            <span className="font-bold text-sm text-emerald-400">
+              ✅ 結帳完成 (桌號 {checkoutSuccessData.tableNumber || checkoutSuccessData.id})
+            </span>
+            <button
+              type="button"
+              onClick={() => setCheckoutSuccessData?.(null)}
+              className="text-white/40 hover:text-white/80 transition text-sm font-mono cursor-pointer"
+              aria-label="關閉結帳成功提示"
+            >
+              ✕
+            </button>
+          </div>
+          {checkoutSuccessData.mergedCount && checkoutSuccessData.mergedCount > 1 && (
+            <div className="flex justify-between items-center text-zinc-300 text-[11px]">
+              <span className="text-zinc-500 font-sans">結帳模式 Mode:</span>
+              <span className="bg-amber-500/15 text-amber-300 font-bold px-2 py-0.5 rounded text-[10px]">
+                合併 {checkoutSuccessData.mergedCount} 筆訂單 (
+                {checkoutSuccessData.checkoutScope === 'same_table'
+                  ? '同桌合併'
+                  : checkoutSuccessData.checkoutScope === 'all_merged'
+                  ? '跨桌全併'
+                  : '自選合併'}
+                )
+              </span>
+            </div>
+          )}
+          <div className="flex justify-between items-center text-zinc-300 font-mono">
+            <span className="text-zinc-500 font-sans">實收金額 Total:</span>
+            <span className="font-bold text-emerald-300">NT$ {checkoutSuccessData.total ?? 0}</span>
+          </div>
+          {typeof checkoutSuccessData.changeProvided === 'number' && checkoutSuccessData.changeProvided > 0 && (
+            <div className="flex justify-between items-center text-zinc-300 font-mono">
+              <span className="text-zinc-500 font-sans">應找零錢 Change:</span>
+              <span className="font-bold text-amber-300">NT$ {checkoutSuccessData.changeProvided}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       <ConfirmActionModal
         config={confirmActionModal}

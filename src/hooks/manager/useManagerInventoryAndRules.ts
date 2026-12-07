@@ -91,9 +91,9 @@ export function useManagerInventoryAndRules({
     }
   }, [setDbInventoryLogs]);
 
-  // Only fetch inventory logs when viewing the inventory or EOD tabs
+  // Only fetch full inventory logs when viewing the EOD tab (inventory tab runs its own paginated limit=20 fetch)
   useEffect(() => {
-    if (activeSubTab === 'inventory' || activeSubTab === 'eod') {
+    if (activeSubTab === 'eod') {
       fetchInventoryLogs();
     }
   }, [activeSubTab, fetchInventoryLogs]);

@@ -1,10 +1,11 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useCallback } from 'react';
 import { useRestaurantData } from '../context/RestaurantDataContext';
 import { useOrderData } from '../context/OrderDataContext';
 import { PrinterDataProvider, usePrinterData } from '../context/PrinterDataContext';
 import { Language } from '../types';
 import { resilientLazy } from '../App';
 import { safeStorage } from '../lib/safeStorage';
+import { apiFetch } from '../lib/api';
 
 const KitchenDisplaySystem = resilientLazy(() => import('./KitchenDisplaySystem').then(m => ({ default: m.KitchenDisplaySystem })));
 const ManagerDashboard = resilientLazy(() => import('./ManagerDashboard').then(m => ({ default: m.ManagerDashboard })));
@@ -99,10 +100,25 @@ function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, staffP
   const {
     printerIp,
     printLogs,
+    setPrintLogs,
     handleUpdatePrinterIp,
     handleClearPrintLogs,
     handlePrintTestPage,
   } = usePrinterData();
+
+  const refreshPrintLogs = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/print-logs');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setPrintLogs(data);
+        }
+      }
+    } catch (err) {
+      console.warn('[StaffPortal] Refresh print logs failed:', err);
+    }
+  }, [setPrintLogs]);
 
   return (
     <Suspense fallback={<ViewLoadingFallback />}>
@@ -188,6 +204,8 @@ function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, staffP
           popularItemIds={popularItemIds}
           onUpdatePopularItemIds={handleUpdatePopularItemIds}
           printerIp={printerIp}
+          printLogs={printLogs}
+          refreshPrintLogs={refreshPrintLogs}
           onPrintTestPage={handlePrintTestPage}
           onAddIngredient={handleAddIngredient}
           servicePaused={servicePaused}

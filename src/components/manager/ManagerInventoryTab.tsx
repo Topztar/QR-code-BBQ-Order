@@ -2,105 +2,83 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { AlertTriangle, Package, Download, Loader2 } from 'lucide-react';
 import { Ingredient } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
-import { db, isFirebaseSyncEnabled } from '../../lib/firebase';
-import { collection, onSnapshot, query, limit } from 'firebase/firestore';
+import { getFirestoreDb, getFirestoreModule, isFirebaseSyncEnabled } from '../../lib/firebase';
 import { apiFetch } from '../../lib/api';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 
 interface ManagerInventoryTabProps {
-  analytics: {
-    stockWarnings: Ingredient[];
-  };
   ingredients: Ingredient[];
   menuItems: any[];
-  restockAmount?: { [id: string]: number };
-  setRestockAmount?: React.Dispatch<React.SetStateAction<{ [id: string]: number }>>;
   handleRestockClick: (id: string) => void;
-
-  manualAdjustId?: string;
-  setManualAdjustId?: (id: string) => void;
-  manualAdjustQty?: string;
-  setManualAdjustQty?: (qty: string) => void;
-  manualAdjustNote?: string;
-  setManualAdjustNote?: (note: string) => void;
   handleManualAdjustStock: (e: React.FormEvent) => Promise<void>;
-  newIngId?: string;
-  setNewIngId?: (id: string) => void;
-  newIngNameZh?: string;
-  setNewIngNameZh?: (name: string) => void;
-  newIngNameEn?: string;
-  setNewIngNameEn?: (name: string) => void;
-  newIngStock?: string;
-  setNewIngStock?: (stock: string) => void;
-  newIngMinThreshold?: string;
-  setNewIngMinThreshold?: (thresh: string) => void;
-  newIngUnit?: string;
-  setNewIngUnit?: (unit: string) => void;
   handleAddNewIngredient: (e: React.FormEvent) => Promise<void>;
   recipeCompositionMap: { [dishId: string]: { name: string; qty: string }[] };
   handleExportInventoryReport: () => void;
-  inventoryLogSearch?: string;
-  setInventoryLogSearch?: (search: string) => void;
   dbInventoryLogs?: any[];
 }
 
 export const ManagerInventoryTab: React.FC<ManagerInventoryTabProps> = ({
-  analytics: _analytics,
   ingredients: propIngredients,
   menuItems,
-  restockAmount: propRestockAmount,
-  setRestockAmount: propSetRestockAmount,
   handleRestockClick,
-
-  manualAdjustId: propManualAdjustId,
-  setManualAdjustId: propSetManualAdjustId,
-  manualAdjustQty: propManualAdjustQty,
-  setManualAdjustQty: propSetManualAdjustQty,
-  manualAdjustNote: propManualAdjustNote,
-  setManualAdjustNote: propSetManualAdjustNote,
   handleManualAdjustStock,
-  newIngId: propNewIngId,
-  setNewIngId: propSetNewIngId,
-  newIngNameZh: propNewIngNameZh,
-  setNewIngNameZh: propSetNewIngNameZh,
-  newIngNameEn: propNewIngNameEn,
-  setNewIngNameEn: propSetNewIngNameEn,
-  newIngStock: propNewIngStock,
-  setNewIngStock: propSetNewIngStock,
-  newIngMinThreshold: propNewIngMinThreshold,
-  setNewIngMinThreshold: propSetNewIngMinThreshold,
-  newIngUnit: propNewIngUnit,
-  setNewIngUnit: propSetNewIngUnit,
   handleAddNewIngredient,
   recipeCompositionMap,
   handleExportInventoryReport,
-  inventoryLogSearch: propInventoryLogSearch,
-  setInventoryLogSearch: propSetInventoryLogSearch,
   dbInventoryLogs: propDbInventoryLogs,
 }) => {
-  const store = useDashboardStore();
-  const restockAmount = propRestockAmount !== undefined ? propRestockAmount : store.restockAmount;
-  const setRestockAmount = (propSetRestockAmount as any) || store.setRestockAmount;
-  const manualAdjustId = propManualAdjustId !== undefined ? propManualAdjustId : store.manualAdjustId;
-  const setManualAdjustId = propSetManualAdjustId || store.setManualAdjustId;
-  const manualAdjustQty = propManualAdjustQty !== undefined ? propManualAdjustQty : store.manualAdjustQty;
-  const setManualAdjustQty = propSetManualAdjustQty || store.setManualAdjustQty;
-  const manualAdjustNote = propManualAdjustNote !== undefined ? propManualAdjustNote : store.manualAdjustNote;
-  const setManualAdjustNote = propSetManualAdjustNote || store.setManualAdjustNote;
-  const newIngId = propNewIngId !== undefined ? propNewIngId : store.newIngId;
-  const setNewIngId = propSetNewIngId || store.setNewIngId;
-  const newIngNameZh = propNewIngNameZh !== undefined ? propNewIngNameZh : store.newIngNameZh;
-  const setNewIngNameZh = propSetNewIngNameZh || store.setNewIngNameZh;
-  const newIngNameEn = propNewIngNameEn !== undefined ? propNewIngNameEn : store.newIngNameEn;
-  const setNewIngNameEn = propSetNewIngNameEn || store.setNewIngNameEn;
-  const newIngStock = propNewIngStock !== undefined ? propNewIngStock : store.newIngStock;
-  const setNewIngStock = propSetNewIngStock || store.setNewIngStock;
-  const newIngMinThreshold = propNewIngMinThreshold !== undefined ? propNewIngMinThreshold : store.newIngMinThreshold;
-  const setNewIngMinThreshold = propSetNewIngMinThreshold || store.setNewIngMinThreshold;
-  const newIngUnit = propNewIngUnit !== undefined ? propNewIngUnit : store.newIngUnit;
-  const setNewIngUnit = propSetNewIngUnit || store.setNewIngUnit;
-  const inventoryLogSearch = propInventoryLogSearch !== undefined ? propInventoryLogSearch : store.inventoryLogSearch;
-  const setInventoryLogSearch = propSetInventoryLogSearch || store.setInventoryLogSearch;
+  const {
+    restockAmount,
+    setRestockAmount,
+    manualAdjustId,
+    setManualAdjustId,
+    manualAdjustQty,
+    setManualAdjustQty,
+    manualAdjustNote,
+    setManualAdjustNote,
+    newIngId,
+    setNewIngId,
+    newIngNameZh,
+    setNewIngNameZh,
+    newIngNameEn,
+    setNewIngNameEn,
+    newIngStock,
+    setNewIngStock,
+    newIngMinThreshold,
+    setNewIngMinThreshold,
+    newIngUnit,
+    setNewIngUnit,
+    inventoryLogSearch,
+    setInventoryLogSearch,
+    storeDbInventoryLogs,
+  } = useDashboardStore(
+    useShallow((s) => ({
+      restockAmount: s.restockAmount,
+      setRestockAmount: s.setRestockAmount,
+      manualAdjustId: s.manualAdjustId,
+      setManualAdjustId: s.setManualAdjustId,
+      manualAdjustQty: s.manualAdjustQty,
+      setManualAdjustQty: s.setManualAdjustQty,
+      manualAdjustNote: s.manualAdjustNote,
+      setManualAdjustNote: s.setManualAdjustNote,
+      newIngId: s.newIngId,
+      setNewIngId: s.setNewIngId,
+      newIngNameZh: s.newIngNameZh,
+      setNewIngNameZh: s.setNewIngNameZh,
+      newIngNameEn: s.newIngNameEn,
+      setNewIngNameEn: s.setNewIngNameEn,
+      newIngStock: s.newIngStock,
+      setNewIngStock: s.setNewIngStock,
+      newIngMinThreshold: s.newIngMinThreshold,
+      setNewIngMinThreshold: s.setNewIngMinThreshold,
+      newIngUnit: s.newIngUnit,
+      setNewIngUnit: s.setNewIngUnit,
+      inventoryLogSearch: s.inventoryLogSearch,
+      setInventoryLogSearch: s.setInventoryLogSearch,
+      storeDbInventoryLogs: s.dbInventoryLogs,
+    }))
+  );
   // ⚡ 1. 隔離式即時監聽 (Scoped Realtime Listener): 僅在此組件 Mount 時監聽 ingredients，Unmount 時自動中斷 (TC-PERF-INV-003)
   const [liveIngredients, setLiveIngredients] = useState<Ingredient[]>(propIngredients);
 
@@ -113,19 +91,28 @@ export const ManagerInventoryTab: React.FC<ManagerInventoryTabProps> = ({
   useEffect(() => {
     if (!isFirebaseSyncEnabled()) return;
 
+    let cancelled = false;
     let unsubscribe = () => {};
-    try {
-      unsubscribe = onSnapshot(query(collection(db, "ingredients"), limit(200)), (snapshot) => {
-        const updated = snapshot.docs.map(doc => doc.data() as Ingredient);
-        setLiveIngredients(updated);
-      }, (err) => {
-        console.warn('[ManagerInventoryTab] Scoped ingredients listener error:', err);
-      });
-    } catch (e) {
-      console.warn('[ManagerInventoryTab] Failed to start listener:', e);
-    }
+    (async () => {
+      try {
+        const [db, { collection, onSnapshot, query, limit }] = await Promise.all([
+          getFirestoreDb(),
+          getFirestoreModule(),
+        ]);
+        if (cancelled || !db) return;
+        unsubscribe = onSnapshot(query(collection(db, "ingredients"), limit(200)), (snapshot) => {
+          const updated = snapshot.docs.map(doc => doc.data() as Ingredient);
+          setLiveIngredients(updated);
+        }, (err) => {
+          console.warn('[ManagerInventoryTab] Scoped ingredients listener error:', err);
+        });
+      } catch (e) {
+        console.warn('[ManagerInventoryTab] Failed to start listener:', e);
+      }
+    })();
 
     return () => {
+      cancelled = true;
       // 離場時立即解綁監聽器，保障 Cross-Tab Isolation
       unsubscribe();
     };
@@ -198,7 +185,7 @@ export const ManagerInventoryTab: React.FC<ManagerInventoryTabProps> = ({
     }
   };
 
-  const rawLogs: any = logsList.length > 0 ? logsList : (propDbInventoryLogs || store.dbInventoryLogs || []);
+  const rawLogs: any = logsList.length > 0 ? logsList : (propDbInventoryLogs || storeDbInventoryLogs || []);
   const dbInventoryLogs: any[] = Array.isArray(rawLogs) ? rawLogs : (Array.isArray(rawLogs?.logs) ? rawLogs.logs : []);
 
   return (

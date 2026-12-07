@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Coins } from 'lucide-react';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 import { memberService } from '../../../services/memberService';
 import { openCashDrawerViaBridge } from '../../../lib/posBridgeClient';
 import { apiFetch } from '../../../lib/api';
@@ -39,7 +40,36 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
     isAdjustingSurcharge, setIsAdjustingSurcharge, isAdjustingDiscount, setIsAdjustingDiscount,
     setSelectedCashierOrderId,
     showCheckoutConfirm, setShowCheckoutConfirm
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      cashierPaymentMethod: s.cashierPaymentMethod,
+      setCashierPaymentMethod: s.setCashierPaymentMethod,
+      cashierCashReceived: s.cashierCashReceived,
+      setCashierCashReceived: s.setCashierCashReceived,
+      cashierCashChannel: s.cashierCashChannel,
+      setCashierCashChannel: s.setCashierCashChannel,
+      cashierCheckoutScope: s.cashierCheckoutScope,
+      cashierDiscountType: s.cashierDiscountType,
+      setCashierDiscountType: s.setCashierDiscountType,
+      cashierDiscountRate: s.cashierDiscountRate,
+      setCashierDiscountRate: s.setCashierDiscountRate,
+      cashierDiscountFlat: s.cashierDiscountFlat,
+      setCashierDiscountFlat: s.setCashierDiscountFlat,
+      cashierSurchargeType: s.cashierSurchargeType,
+      setCashierSurchargeType: s.setCashierSurchargeType,
+      cashierSurchargeRate: s.cashierSurchargeRate,
+      setCashierSurchargeRate: s.setCashierSurchargeRate,
+      cashierSurchargeFlat: s.cashierSurchargeFlat,
+      setCashierSurchargeFlat: s.setCashierSurchargeFlat,
+      isAdjustingSurcharge: s.isAdjustingSurcharge,
+      setIsAdjustingSurcharge: s.setIsAdjustingSurcharge,
+      isAdjustingDiscount: s.isAdjustingDiscount,
+      setIsAdjustingDiscount: s.setIsAdjustingDiscount,
+      setSelectedCashierOrderId: s.setSelectedCashierOrderId,
+      showCheckoutConfirm: s.showCheckoutConfirm,
+      setShowCheckoutConfirm: s.setShowCheckoutConfirm,
+    }))
+  );
 
   const [isCheckoutSubmitting, setIsCheckoutSubmitting] = useState(false);
   
@@ -68,7 +98,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
       }
 
       try {
-        const deductRes = await fetch(`/api/members/${encodeURIComponent(vipEmail)}/deduct`, {
+        const deductRes = await apiFetch(`/api/members/${encodeURIComponent(vipEmail)}/deduct`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ amount: cashierCalculatedTotals.total, orderId: cashierSelectedOrder?.id }),
@@ -259,7 +289,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
       // Compensating Transaction (Rollback)
       if (cashierDeductedEmail && cashierDeductedAmount > 0) {
         try {
-          const rbRes = await fetch(`/api/members/${encodeURIComponent(cashierDeductedEmail)}/topup`, {
+          const rbRes = await apiFetch(`/api/members/${encodeURIComponent(cashierDeductedEmail)}/topup`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ amount: cashierDeductedAmount })
@@ -297,7 +327,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
       if (cached?.email) {
         setCashierMemberLoading(true);
         try {
-          const res = await fetch(`/api/members/${encodeURIComponent(cached.email)}`);
+          const res = await apiFetch(`/api/members/${encodeURIComponent(cached.email)}`);
           if (res.ok) {
             const data = await res.json();
             setCashierMemberData(data);
@@ -311,7 +341,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
           setCashierMemberLoading(false);
         }
         setCashierMemberData(cached);
-        await fetch('/api/members', {
+        await apiFetch('/api/members', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: cached.email, name: cached.name, avatar: cached.avatar,
@@ -734,7 +764,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
                                         onClick={async () => {
                                           if (!member.email) { alert('⚠️ 找不到會員 Email，無法儲值。'); return; }
                                           try {
-                                            const r = await fetch(`/api/members/${encodeURIComponent(member.email)}/topup`, {
+                                            const r = await apiFetch(`/api/members/${encodeURIComponent(member.email)}/topup`, {
                                               method: 'POST',
                                               headers: { 'Content-Type': 'application/json' },
                                               body: JSON.stringify({ amount: choice.amt }),
@@ -1093,7 +1123,7 @@ export const CashierCheckoutPanel: React.FC<CashierCheckoutPanelProps> = ({
                                 return;
                               }
                               try {
-                                const vRes = await fetch(`/api/members/${encodeURIComponent(memberToValidate.email)}`);
+                                const vRes = await apiFetch(`/api/members/${encodeURIComponent(memberToValidate.email)}`);
                                 if (!vRes.ok) {
                                   alert('⚠️ 無法從後端驗證會員餘額，請稍後再試。');
                                   return;

@@ -1,17 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import type { User } from 'firebase/auth';
-import { 
-  initializeFirestore, 
-  persistentLocalCache, 
-  persistentMultipleTabManager, 
-  persistentSingleTabManager,
-  memoryLocalCache, 
-  connectFirestoreEmulator, 
-  getFirestore, 
-  Firestore, 
-  enableNetwork 
-} from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const app = initializeApp(firebaseConfig);
@@ -43,7 +33,20 @@ if (typeof window !== 'undefined') {
 }
 export const appCheck = appCheckInstance;
 
-let firestoreInstance: Firestore;
+let firestoreInstance: Firestore | null = null;
+let firestoreModulePromise: Promise<typeof import('firebase/firestore')> | null = null;
+let firestoreInitPromise: Promise<Firestore | null> | null = null;
+
+export async function getFirestoreModule(): Promise<typeof import('firebase/firestore')> {
+  if (!firestoreModulePromise) {
+    firestoreModulePromise = import('firebase/firestore');
+  }
+  return firestoreModulePromise;
+}
+
+export function getFirestoreDbSync(): Firestore | null {
+  return firestoreInstance;
+}
 
 // Helper to check indexedDB availability to prevent Firestore cache boot failures in sandboxed iframes and iOS WebKit Private Browsing
 const checkIndexedDB = (): boolean => {
@@ -80,89 +83,116 @@ const isIOSSafari = typeof navigator !== 'undefined' && (
 // Check if multi-tab coordination (BroadcastChannel) is supported
 const isBroadcastChannelSupported = typeof window !== 'undefined' && 'BroadcastChannel' in window;
 
-try {
-  if (isEmulatorMode) {
-    // 🛡️ 模擬器環境強制使用記憶體快取，隔離生產環境 IndexedDB 髒資料與 Mutation Queue 衝突
-    firestoreInstance = initializeFirestore(app, {
-      localCache: memoryLocalCache()
-    }, FIRESTORE_DATABASE_ID);
+export async function getFirestoreDb(): Promise<Firestore | null> {
+  if (firestoreInstance) return firestoreInstance;
+  if (firestoreInitPromise) return firestoreInitPromise;
 
-    connectFirestoreEmulator(firestoreInstance, 'localhost', 8080);
-    console.log('[Firebase] Connected to Local Firestore Emulator (Port 8080) with memoryLocalCache.');
-  } else if (isIOSSafari) {
-    // 🛡️ iOS WebKit 安全防護：直通 memoryLocalCache，完全免疫 IndexedDB Web Lock 死鎖、孤兒租約與配額例外
-    console.log('[Firebase] iOS Safari / WKWebView detected. Enforcing safe memoryLocalCache.');
-    firestoreInstance = initializeFirestore(app, {
-      localCache: memoryLocalCache()
-    }, FIRESTORE_DATABASE_ID);
-  } else if (checkIndexedDB()) {
-    try {
-      // Desktop / Android: BroadcastChannel supported -> multi-tab; fallback -> single-tab
-      const tabManager = isBroadcastChannelSupported 
-        ? persistentMultipleTabManager() 
-        : persistentSingleTabManager({});
+  firestoreInitPromise = (async () => {
+    const {
+      initializeFirestore,
+      persistentLocalCache,
+      persistentMultipleTabManager,
+      persistentSingleTabManager,
+      memoryLocalCache,
+      connectFirestoreEmulator,
+      getFirestore,
+      doc,
+      getDocFromCache,
+    } = await getFirestoreModule();
 
-      firestoreInstance = initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager,
-          cacheSizeBytes: 100 * 1024 * 1024
-        })
-      }, FIRESTORE_DATABASE_ID);
-    } catch (cacheErr: any) {
-      console.warn('[Firebase Cache] Persistent cache setup failed. Degrading to memoryLocalCache:', cacheErr);
-      firestoreInstance = initializeFirestore(app, {
-        localCache: memoryLocalCache()
-      }, FIRESTORE_DATABASE_ID);
-    }
-  } else {
-    // IndexedDB completely unavailable / restricted
+    let instance: Firestore;
     try {
-      firestoreInstance = initializeFirestore(app, {
-        localCache: memoryLocalCache()
-      }, FIRESTORE_DATABASE_ID);
-    } catch {
-      firestoreInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
-    }
-  }
-} catch (error: any) {
-  if (error?.code === 'failed-precondition') {
-    // Firestore already initialized (e.g. strict mode double-render), directly use it
-    firestoreInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
-  } else {
-    console.warn('[Firebase] Firestore initialization cache fallback or double-init check:', error);
-    try {
-      // IndexedDB 鎖定或孤兒租約：安全降級至記憶體快取
-      firestoreInstance = initializeFirestore(app, {
-        localCache: memoryLocalCache()
-      }, FIRESTORE_DATABASE_ID);
-      console.error('[FinOps Alert] Downgraded to memoryLocalCache due to IndexedDB failure. Cache miss rate may spike!');
-    } catch (err: any) {
-      if (err?.code !== 'failed-precondition') {
-        console.error('[Firebase] Critical fallback initialization failed:', err);
-      }
-      firestoreInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
-    }
-  }
-}
+      if (isEmulatorMode) {
+        // 🛡️ 模擬器環境強制使用記憶體快取，隔離生產環境 IndexedDB 髒資料與 Mutation Queue 衝突
+        instance = initializeFirestore(app, {
+          localCache: memoryLocalCache()
+        }, FIRESTORE_DATABASE_ID);
 
-export const db = firestoreInstance;
+        connectFirestoreEmulator(instance, 'localhost', 8080);
+        console.log('[Firebase] Connected to Local Firestore Emulator (Port 8080) with memoryLocalCache.');
+      } else if (isIOSSafari) {
+        // 🛡️ iOS WebKit 安全防護：直通 memoryLocalCache，完全免疫 IndexedDB Web Lock 死鎖、孤兒租約與配額例外
+        console.log('[Firebase] iOS Safari / WKWebView detected. Enforcing safe memoryLocalCache.');
+        instance = initializeFirestore(app, {
+          localCache: memoryLocalCache()
+        }, FIRESTORE_DATABASE_ID);
+      } else if (checkIndexedDB()) {
+        try {
+          // Desktop / Android: BroadcastChannel supported -> multi-tab; fallback -> single-tab
+          const tabManager = isBroadcastChannelSupported
+            ? persistentMultipleTabManager()
+            : persistentSingleTabManager({});
 
-// Asynchronous probe to detect and quietly handle latent IndexedDB SecurityError / QuotaExceededError in WebKit
-if (typeof window !== 'undefined' && !isEmulatorMode) {
-  setTimeout(async () => {
-    try {
-      const { doc, getDocFromCache } = await import('firebase/firestore');
-      const probeDoc = doc(firestoreInstance, '_system', 'probe');
-      await getDocFromCache(probeDoc).catch((e: any) => {
-        // Document not existing in cache is normal ('unavailable'); catch actual storage security/quota errors
-        if (e?.name === 'SecurityError' || e?.name === 'QuotaExceededError') {
-          console.warn('[Firebase Cache Probe] IndexedDB storage quota or security constraint detected:', e);
+          instance = initializeFirestore(app, {
+            localCache: persistentLocalCache({
+              tabManager,
+              cacheSizeBytes: 100 * 1024 * 1024
+            })
+          }, FIRESTORE_DATABASE_ID);
+        } catch (cacheErr: any) {
+          console.warn('[Firebase Cache] Persistent cache setup failed. Degrading to memoryLocalCache:', cacheErr);
+          instance = initializeFirestore(app, {
+            localCache: memoryLocalCache()
+          }, FIRESTORE_DATABASE_ID);
         }
-      });
-    } catch {
-      // Benign probe failure
+      } else {
+        // IndexedDB completely unavailable / restricted
+        try {
+          instance = initializeFirestore(app, {
+            localCache: memoryLocalCache()
+          }, FIRESTORE_DATABASE_ID);
+        } catch {
+          instance = getFirestore(app, FIRESTORE_DATABASE_ID);
+        }
+      }
+    } catch (error: any) {
+      if (error?.code === 'failed-precondition') {
+        // Firestore already initialized (e.g. strict mode double-render), directly use it
+        instance = getFirestore(app, FIRESTORE_DATABASE_ID);
+      } else {
+        console.warn('[Firebase] Firestore initialization cache fallback or double-init check:', error);
+        try {
+          // IndexedDB 鎖定或孤兒租約：安全降級至記憶體快取
+          instance = initializeFirestore(app, {
+            localCache: memoryLocalCache()
+          }, FIRESTORE_DATABASE_ID);
+          console.error('[FinOps Alert] Downgraded to memoryLocalCache due to IndexedDB failure. Cache miss rate may spike!');
+        } catch (err: any) {
+          if (err?.code !== 'failed-precondition') {
+            console.error('[Firebase] Critical fallback initialization failed:', err);
+          }
+          instance = getFirestore(app, FIRESTORE_DATABASE_ID);
+        }
+      }
     }
-  }, 100);
+
+    firestoreInstance = instance;
+
+    // Asynchronous probe to detect and quietly handle latent IndexedDB SecurityError / QuotaExceededError in WebKit
+    if (typeof window !== 'undefined' && !isEmulatorMode) {
+      setTimeout(async () => {
+        try {
+          const probeDoc = doc(instance, '_system', 'probe');
+          await getDocFromCache(probeDoc).catch((e: any) => {
+            // Document not existing in cache is normal ('unavailable'); catch actual storage security/quota errors
+            if (e?.name === 'SecurityError' || e?.name === 'QuotaExceededError') {
+              console.warn('[Firebase Cache Probe] IndexedDB storage quota or security constraint detected:', e);
+            }
+          });
+        } catch {
+          // Benign probe failure
+        }
+      }, 100);
+    }
+
+    return firestoreInstance;
+  })().catch((err) => {
+    firestoreInitPromise = null;
+    console.error('[Firebase] Failed to lazily initialize Firestore:', err);
+    return null;
+  });
+
+  return firestoreInitPromise;
 }
 
 if (isEmulatorMode) {
@@ -239,7 +269,11 @@ export const startFirebaseSync = async () => {
     window.dispatchEvent(new CustomEvent('firebase_sync_changed', { detail: { syncEnabled: true } }));
   }
   try {
-    await enableNetwork(db);
+    const existingDb = getFirestoreDbSync();
+    if (existingDb) {
+      const { enableNetwork } = await getFirestoreModule();
+      await enableNetwork(existingDb);
+    }
     console.log('[Firebase Sync] Firebase network synchronization is ENABLED.');
   } catch (err) {
     console.warn('[Firebase Sync] Error enabling network:', err);

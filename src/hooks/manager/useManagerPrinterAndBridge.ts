@@ -11,23 +11,35 @@ import {
 
 interface UseManagerPrinterAndBridgeParams {
   activeSubTab: string;
+  printLogs?: any[];
+  refreshPrintLogs?: () => Promise<void>;
 }
 
-export function useManagerPrinterAndBridge({ activeSubTab }: UseManagerPrinterAndBridgeParams) {
+export function useManagerPrinterAndBridge({
+  activeSubTab,
+  printLogs: externalPrintLogs,
+  refreshPrintLogs,
+}: UseManagerPrinterAndBridgeParams) {
   const [, setPrintConfirmData] = useState<any>(null);
-  const [printLogs, setPrintLogs] = useState<any[]>([]);
+  const [localPrintLogs, setLocalPrintLogs] = useState<any[]>([]);
+  const hasExternalPrintLogs = externalPrintLogs !== undefined;
+  const printLogs = hasExternalPrintLogs ? externalPrintLogs : localPrintLogs;
 
   const fetchPrintLogs = useCallback(async () => {
+    if (refreshPrintLogs) {
+      await refreshPrintLogs();
+      return;
+    }
     try {
       const res = await apiFetch('/api/print-logs');
       if (res.ok) {
         const data = await res.json();
-        setPrintLogs(data);
+        setLocalPrintLogs(data);
       }
     } catch (e) {
       console.error(e);
     }
-  }, []);
+  }, [refreshPrintLogs]);
 
   const [kitchenPrinter, setKitchenPrinter] = useState<PrinterConfig>({
     connectionType: 'IP',
@@ -110,11 +122,13 @@ export function useManagerPrinterAndBridge({ activeSubTab }: UseManagerPrinterAn
     fetchPrinterSettings();
   }, []);
 
+  // Only auto-fetch locally when PrinterDataContext is not supplying printLogs
   useEffect(() => {
+    if (hasExternalPrintLogs) return;
     if (activeSubTab === 'printer' || activeSubTab === 'stats') {
       fetchPrintLogs();
     }
-  }, [activeSubTab, fetchPrintLogs]);
+  }, [activeSubTab, fetchPrintLogs, hasExternalPrintLogs]);
 
   const handleManualOpenDrawer = useCallback(async () => {
     try {

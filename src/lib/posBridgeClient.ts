@@ -187,17 +187,4 @@ export async function printViaBridge(
   }
 }
 
-/**
- * 格式化文字並直接透過本機 POS Bridge 印出收據
- */
-export async function printReceiptViaBridge(
-  receiptText: string,
-  options: { port?: string; autoOpenDrawer?: boolean; bridgeUrl?: string } = {}
-): Promise<POSBridgeResponse> {
-  return await printViaBridge({
-    text: receiptText,
-    port: normalizePort(options.port || 'LPT1:'),
-    autoOpenDrawer: options.autoOpenDrawer ?? false
-  }, options.bridgeUrl || DEFAULT_POS_BRIDGE_URL);
-}
 

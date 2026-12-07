@@ -74,9 +74,18 @@ export const ManagerEodTab: React.FC<ManagerEodTabProps> = ({
   }, [eodSelectedDate]);
 
   // Filter orders strictly for the selected settlement date (defaulting to today)
-  const dailyOrders = orders.filter(o => isOrderOnLocalDate(o.createdAt, eodSelectedDate));
-  const paidOrders = dailyOrders.filter(o => o.isPaid);
-  const unpaidOrders = dailyOrders.filter(o => !o.isPaid && o.status !== 'cancelled');
+  const dailyOrders = useMemo(
+    () => orders.filter(o => isOrderOnLocalDate(o.createdAt, eodSelectedDate)),
+    [orders, eodSelectedDate]
+  );
+  const paidOrders = useMemo(
+    () => dailyOrders.filter(o => o.isPaid),
+    [dailyOrders]
+  );
+  const unpaidOrders = useMemo(
+    () => dailyOrders.filter(o => !o.isPaid && o.status !== 'cancelled'),
+    [dailyOrders]
+  );
 
   const { totalRev, cashSum, creditSum, twqrSum, memberSum } = useMemo(() => {
     let tr = 0, cs = 0, cr = 0, tw = 0, ms = 0;
@@ -92,39 +101,49 @@ export const ManagerEodTab: React.FC<ManagerEodTabProps> = ({
   }, [paidOrders, menuItems]);
 
   // Calculate quantities of each item sold ON THIS SETTLEMENT DAY
-  const itemQuants: { [name: string]: { zh: string; qty: number } } = {};
-  paidOrders.forEach(o => {
-    o.items.forEach(it => {
-      const label = getLocalizedText(it.name, 'zh');
-      if (!itemQuants[label]) {
-        itemQuants[label] = { zh: label, qty: 0 };
-      }
-      itemQuants[label].qty += it.qty;
+  const itemQuants = useMemo(() => {
+    const quants: { [name: string]: { zh: string; qty: number } } = {};
+    paidOrders.forEach(o => {
+      o.items.forEach(it => {
+        const label = getLocalizedText(it.name, 'zh');
+        if (!quants[label]) {
+          quants[label] = { zh: label, qty: 0 };
+        }
+        quants[label].qty += it.qty;
+      });
     });
-  });
+    return quants;
+  }, [paidOrders]);
 
   // Calculate standard ingredient consumption based on recipes FOR THIS SETTLEMENT DAY
-  const calculatedDeductions: { [ingId: string]: number } = {};
-  ingredients.forEach(ig => {
-    calculatedDeductions[ig.id] = 0;
-  });
-
-  paidOrders.forEach(o => {
-    o.items.forEach(it => {
-      const targetKey = it.menuItemId || it.id;
-      const recipe = recipeCompositionMap[targetKey] || recipeCompositionMap[it.id];
-      if (recipe) {
-        recipe.forEach(rec => {
-          const ingObj = ingredients.find(ig => getLocalizedText(ig.name, 'zh') === rec.name || ig.id === rec.name);
-          if (ingObj) {
-            const match = rec.qty.match(/([\d\.]+)/);
-            const amountPerItem = match ? parseFloat(match[1]) : 1;
-            calculatedDeductions[ingObj.id] += amountPerItem * it.qty;
-          }
-        });
-      }
+  const calculatedDeductions = useMemo(() => {
+    const deductions: { [ingId: string]: number } = {};
+    const ingredientById = new Map<string, Ingredient>();
+    const ingredientByName = new Map<string, Ingredient>();
+    ingredients.forEach(ig => {
+      deductions[ig.id] = 0;
+      ingredientById.set(ig.id, ig);
+      ingredientByName.set(getLocalizedText(ig.name, 'zh'), ig);
     });
-  });
+
+    paidOrders.forEach(o => {
+      o.items.forEach(it => {
+        const targetKey = it.menuItemId || it.id;
+        const recipe = recipeCompositionMap[targetKey] || recipeCompositionMap[it.id];
+        if (recipe) {
+          recipe.forEach(rec => {
+            const ingObj = ingredientByName.get(rec.name) || ingredientById.get(rec.name);
+            if (ingObj) {
+              const match = rec.qty.match(/([\d.]+)/);
+              const amountPerItem = match ? parseFloat(match[1]) : 1;
+              deductions[ingObj.id] += amountPerItem * it.qty;
+            }
+          });
+        }
+      });
+    });
+    return deductions;
+  }, [ingredients, paidOrders, recipeCompositionMap]);
 
   const hasPositiveDeductions = Object.values(calculatedDeductions).some(v => v > 0);
 

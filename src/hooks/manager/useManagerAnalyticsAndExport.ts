@@ -250,11 +250,15 @@ export function useManagerAnalyticsAndExport({
     const totalRev = activeOrders.reduce((sum, o) => sum + (o?.total || 0), 0);
     const count = activeOrders.length;
 
-    // Category Sales breakdown
+    // Category Sales breakdown (O(1) menu item lookup via Map)
+    const menuItemMap = new Map<string, any>();
+    for (const m of menuItems) {
+      if (m?.id) menuItemMap.set(m.id, m);
+    }
     const catSalesMap: Record<string, number> = {};
     activeOrders.forEach(o => {
       (o.items || []).forEach(it => {
-        const menuItem = menuItems.find(m => m.id === it.menuItemId || m.id === it.id);
+        const menuItem = (it.menuItemId ? menuItemMap.get(it.menuItemId) : undefined) || menuItemMap.get(it.id);
         const catId = menuItem?.category || 'other';
         const lineTotal = (it.price || 0) * (it.qty || 1);
         catSalesMap[catId] = (catSalesMap[catId] || 0) + lineTotal;

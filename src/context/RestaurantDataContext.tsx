@@ -3,8 +3,7 @@ import { MenuItem, Ingredient, Category, TableConfig, OperatingHourSlot, Reserva
 import { evaluateDishAvailability } from '../utils/menuAvailability';
 import { apiFetch } from '../lib/api';
 import { sessionAuth } from '../lib/sessionAuth';
-import { db, isFirebaseSyncEnabled, startFirebaseSync, stopFirebaseSync } from '../lib/firebase';
-import { collection, onSnapshot, query, limit } from 'firebase/firestore';
+import { isFirebaseSyncEnabled, startFirebaseSync, stopFirebaseSync, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { INITIAL_MENU, INITIAL_CATEGORIES, loadData } from '../data';
 import { saveMenuItem } from '../lib/menuService';
 import { addRequestToQueue } from '../lib/offlineQueue';
@@ -684,34 +683,37 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
     window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    let reservationSyncInterval: ReturnType<typeof setInterval> | null = null;
-    if (isStaffView) {
-      reservationSyncInterval = setInterval(async () => {
-        if (typeof document !== 'undefined' && document.hidden) return;
-        if (!sessionAuth.isAuthenticated()) return;
-        try {
-          const res = await apiFetch('/api/reservations', { forceAuth: true });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data)) {
-              setReservations(data);
-            }
-          }
-        } catch {
-          // silent background reservation sync
-        }
-      }, 30000);
-    }
-
     return () => {
       window.removeEventListener('sabay_auth_changed', handleAuthChanged);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (reservationSyncInterval) {
-        clearInterval(reservationSyncInterval);
-      }
     };
   }, [isStaffView]);
+
+  // Scope background reservation poll strictly to cashier view at 60s cadence
+  useEffect(() => {
+    if (activeTab !== 'cashier') return;
+
+    const reservationSyncInterval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!sessionAuth.isAuthenticated()) return;
+      try {
+        const res = await apiFetch('/api/reservations', { forceAuth: true });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setReservations(data);
+          }
+        }
+      } catch {
+        // silent background reservation sync
+      }
+    }, 60_000);
+
+    return () => {
+      clearInterval(reservationSyncInterval);
+    };
+  }, [activeTab]);
 
   // ⏱️ Zero-extra-Firestore-read schedule boundary timer:
   // Automatically unlocks/locks at exact nextTransitionAtMs (e.g. 17:29 -> 17:30) without polling storms.
@@ -748,69 +750,79 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
     let unsubscribeMenu = () => {};
     let unsubscribeCategories = () => {};
     let unsubscribeTables = () => {};
+    let isCancelled = false;
 
     if (syncActive && isFirebaseSyncEnabled() && isStaffView) {
-      try {
-        // Ingredients listener is scoped strictly to ManagerInventoryTab to ensure cross-tab isolation (TC-PERF-INV-003)
+      (async () => {
+        try {
+          const [db, { collection, onSnapshot, query, limit }] = await Promise.all([
+            getFirestoreDb(),
+            getFirestoreModule(),
+          ]);
+          if (isCancelled || !db) return;
 
-        // Menu listener
-        unsubscribeMenu = onSnapshot(query(collection(db, "menu"), limit(300)), (snapshot) => {
-          // Guard against in-flight reorder mutation race condition (Flaw 3)
-          if (Date.now() < lastMenuReorderTimeRef.current) return;
-          const items = snapshot.docs.map(doc => {
-            const d = doc.data() as MenuItem;
-            return { ...d, id: d.id ?? doc.id };
-          });
-          setMenuItems(enrichMenuItems(items));
-        }, (error) => {
-          console.warn('[Firebase Sync] Menu listener paused/disabled:', error);
-        });
-        // Categories listener
-        unsubscribeCategories = onSnapshot(query(collection(db, "categories"), limit(50)), (snapshot) => {
-          // Guard against in-flight category reorder mutation race condition (Flaw 3)
-          if (Date.now() < lastCategoryReorderTimeRef.current) return;
-          const cats = snapshot.docs.map(doc => {
-            const d = doc.data() as Category;
-            return { ...d, id: d.id ?? doc.id };
-          });
-          setCategories(enrichCategories(cats));
-        }, (error) => {
-          console.warn('[Firebase Sync] Categories listener paused/disabled:', error);
-        });
-        // Tables listener
-        unsubscribeTables = onSnapshot(query(collection(db, "tables"), limit(50)), (snapshot) => {
-          const incoming = snapshot.docs.map(doc => doc.data() as TableConfig);
-          const now = Date.now();
-          setTables(prev => {
-            const prevMap = new Map(prev.map(t => [t.id, t]));
-            return incoming.map(inc => {
-              const local = prevMap.get(inc.id);
-              const lockUntil = pendingTableMutationsRef.current.get(inc.id) ?? 0;
-              if (local && lockUntil > now) {
-                // Merge tables onSnapshot with optimistic state during active short-TTL local mutation lock (S-05)
-                return {
-                  ...inc,
-                  status: local.status ?? inc.status,
-                  cleaningStartedAt: local.cleaningStartedAt ?? inc.cleaningStartedAt,
-                  preservedFor: local.preservedFor ?? inc.preservedFor,
-                  preservedSource: local.preservedSource ?? inc.preservedSource,
-                };
-              }
-              if (lockUntil > 0 && lockUntil <= now) {
-                pendingTableMutationsRef.current.delete(inc.id);
-              }
-              return inc;
+          // Ingredients listener is scoped strictly to ManagerInventoryTab to ensure cross-tab isolation (TC-PERF-INV-003)
+
+          // Menu listener
+          unsubscribeMenu = onSnapshot(query(collection(db, "menu"), limit(300)), (snapshot) => {
+            // Guard against in-flight reorder mutation race condition (Flaw 3)
+            if (Date.now() < lastMenuReorderTimeRef.current) return;
+            const items = snapshot.docs.map(doc => {
+              const d = doc.data() as MenuItem;
+              return { ...d, id: d.id ?? doc.id };
             });
+            setMenuItems(enrichMenuItems(items));
+          }, (error) => {
+            console.warn('[Firebase Sync] Menu listener paused/disabled:', error);
           });
-        }, (error) => {
-          console.warn('[Firebase Sync] Tables listener paused/disabled:', error);
-        });
-      } catch (e) {
-        console.warn('[Firebase Sync] Realtime listener initialization skipped:', e);
-      }
+          // Categories listener
+          unsubscribeCategories = onSnapshot(query(collection(db, "categories"), limit(50)), (snapshot) => {
+            // Guard against in-flight category reorder mutation race condition (Flaw 3)
+            if (Date.now() < lastCategoryReorderTimeRef.current) return;
+            const cats = snapshot.docs.map(doc => {
+              const d = doc.data() as Category;
+              return { ...d, id: d.id ?? doc.id };
+            });
+            setCategories(enrichCategories(cats));
+          }, (error) => {
+            console.warn('[Firebase Sync] Categories listener paused/disabled:', error);
+          });
+          // Tables listener
+          unsubscribeTables = onSnapshot(query(collection(db, "tables"), limit(50)), (snapshot) => {
+            const incoming = snapshot.docs.map(doc => doc.data() as TableConfig);
+            const now = Date.now();
+            setTables(prev => {
+              const prevMap = new Map(prev.map(t => [t.id, t]));
+              return incoming.map(inc => {
+                const local = prevMap.get(inc.id);
+                const lockUntil = pendingTableMutationsRef.current.get(inc.id) ?? 0;
+                if (local && lockUntil > now) {
+                  // Merge tables onSnapshot with optimistic state during active short-TTL local mutation lock (S-05)
+                  return {
+                    ...inc,
+                    status: local.status ?? inc.status,
+                    cleaningStartedAt: local.cleaningStartedAt ?? inc.cleaningStartedAt,
+                    preservedFor: local.preservedFor ?? inc.preservedFor,
+                    preservedSource: local.preservedSource ?? inc.preservedSource,
+                  };
+                }
+                if (lockUntil > 0 && lockUntil <= now) {
+                  pendingTableMutationsRef.current.delete(inc.id);
+                }
+                return inc;
+              });
+            });
+          }, (error) => {
+            console.warn('[Firebase Sync] Tables listener paused/disabled:', error);
+          });
+        } catch (e) {
+          console.warn('[Firebase Sync] Realtime listener initialization skipped:', e);
+        }
+      })();
     }
 
     return () => {
+      isCancelled = true;
       unsubscribeMenu();
       unsubscribeCategories();
       unsubscribeTables();

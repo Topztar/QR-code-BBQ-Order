@@ -1,6 +1,5 @@
 // src/lib/orders.ts
-import { db } from './firebase';
-import { doc, deleteDoc, setDoc } from 'firebase/firestore';
+import { getFirestoreDb, getFirestoreDbSync, getFirestoreModule } from './firebase';
 import { apiFetch } from './api';
 
 export interface DeleteOrderOptions {
@@ -36,17 +35,21 @@ export const removeOrCancelOrder = async (
       // Backend deletion succeeded!
       // Also sync local Firestore persistentLocalCache if available, without failing if offline
       try {
-        const orderRef = doc(db, 'orders', documentId);
-        if (options.hardDelete) {
-          await deleteDoc(orderRef).catch(() => {});
-        } else {
-          await setDoc(orderRef, {
-            status: 'cancelled',
-            isDeleted: true,
-            deletedAt: new Date().toISOString(),
-            deletionReason: options.reason || 'Cashier manual deletion',
-            cancelledBy: options.operatorId || 'cashier_terminal'
-          }, { merge: true }).catch(() => {});
+        const existingDb = getFirestoreDbSync();
+        if (existingDb) {
+          const { doc, deleteDoc, setDoc } = await getFirestoreModule();
+          const orderRef = doc(existingDb, 'orders', documentId);
+          if (options.hardDelete) {
+            await deleteDoc(orderRef).catch(() => {});
+          } else {
+            await setDoc(orderRef, {
+              status: 'cancelled',
+              isDeleted: true,
+              deletedAt: new Date().toISOString(),
+              deletionReason: options.reason || 'Cashier manual deletion',
+              cancelledBy: options.operatorId || 'cashier_terminal'
+            }, { merge: true }).catch(() => {});
+          }
         }
       } catch (_) {}
 
@@ -61,6 +64,11 @@ export const removeOrCancelOrder = async (
 
   // 2. Direct Firestore fallback (gated by isStaffOrAdmin() in firestore.rules)
   try {
+    const db = await getFirestoreDb();
+    if (!db) {
+      throw new Error('Firestore instance unavailable');
+    }
+    const { doc, deleteDoc, setDoc } = await getFirestoreModule();
     const orderRef = doc(db, 'orders', documentId);
     if (options.hardDelete) {
       await deleteDoc(orderRef);

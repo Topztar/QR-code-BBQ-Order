@@ -5,6 +5,7 @@ import { CashierOrderDetailPanel } from './cashier/CashierOrderDetailPanel';
 import { CashierOrderSidebar } from './cashier/CashierOrderSidebar';
 import { CashierFloorPlan } from './cashier/CashierFloorPlan';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 import { orderCalculationService, parseTableIds } from '@sabay/shared';
 import { isReservationUpcoming } from '../../context/RestaurantDataContext';
 import { isTakeoutOrder } from '../../utils/orderUtils';
@@ -13,7 +14,7 @@ import {
   Calendar, Check, Clock, Coins, Copy, Phone, Unlock, User
 } from 'lucide-react';
 import { useTableLayout } from '../../hooks/useTableLayout';
-import { Language, Category, TableConfig, Order, Reservation } from '../../types';
+import { Language, TableConfig, Order, Reservation } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 
 // ============================================================
@@ -26,7 +27,6 @@ export interface ManagerCashierTabProps {
   orders: Order[];
   menuItems: any[];
   tables: TableConfig[];
-  categories: Category[];
   reservations: Reservation[];
   minSpend: number;
   isOpen: boolean;
@@ -63,7 +63,6 @@ export interface ManagerCashierTabProps {
   getPanelWidthClass: (w?: number) => string;
   setCheckoutSuccessData?: (data: any) => void;
   staffPin?: string;
-  confirmActionModal?: any;
   setConfirmActionModal?: (modal: any) => void;
   billPrinter?: any;
   posBridgeUrl?: string;
@@ -76,7 +75,7 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
   });
 
   const {
-    currentLang, orders, menuItems, tables, categories: _categories, reservations,
+    currentLang, orders, menuItems, tables, reservations,
     minSpend, isOpen, handleManualOpenDrawer,
     triggerEditTableMode,
     triggerAddReservationMode, triggerEditReservationMode,
@@ -85,7 +84,7 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
     onUpdateOrderItems, onPayOrder, onBulkPayOrders,
     getPanelWidthClass,
     setCheckoutSuccessData, staffPin,
-    confirmActionModal: _confirmActionModal, setConfirmActionModal
+    setConfirmActionModal
   } = props;
 
   
@@ -112,7 +111,50 @@ export const ManagerCashierTab: React.FC<ManagerCashierTabProps> = (props) => {
     copiedTakeoutPhone, copiedGoogleLinkNotice,
     batchSuccessMessage, isBatchProcessing, selectedResIds,
     selectedCalendarStatusFilter
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      selectedCashierOrderId: s.selectedCashierOrderId,
+      setSelectedCashierOrderId: s.setSelectedCashierOrderId,
+      cashierCheckoutScope: s.cashierCheckoutScope,
+      setCashierCheckoutScope: s.setCashierCheckoutScope,
+      cashierDiscountType: s.cashierDiscountType,
+      setCashierDiscountType: s.setCashierDiscountType,
+      cashierDiscountFlat: s.cashierDiscountFlat,
+      setCashierDiscountFlat: s.setCashierDiscountFlat,
+      cashierDiscountRate: s.cashierDiscountRate,
+      setCashierDiscountRate: s.setCashierDiscountRate,
+      cashierSurchargeType: s.cashierSurchargeType,
+      setCashierSurchargeType: s.setCashierSurchargeType,
+      cashierSurchargeFlat: s.cashierSurchargeFlat,
+      setCashierSurchargeFlat: s.setCashierSurchargeFlat,
+      cashierSurchargeRate: s.cashierSurchargeRate,
+      setCashierSurchargeRate: s.setCashierSurchargeRate,
+      cashierPaymentMethod: s.cashierPaymentMethod,
+      setCashierPaymentMethod: s.setCashierPaymentMethod,
+      setCashierCashReceived: s.setCashierCashReceived,
+      cashierSelectedMergeOrderIds: s.cashierSelectedMergeOrderIds,
+      setCashierSelectedMergeOrderIds: s.setCashierSelectedMergeOrderIds,
+      setIsAdjustingDiscount: s.setIsAdjustingDiscount,
+      setIsAdjustingSurcharge: s.setIsAdjustingSurcharge,
+      takeoutDetailModalOrder: s.takeoutDetailModalOrder,
+      setTakeoutDetailModalOrder: s.setTakeoutDetailModalOrder,
+      setSimulatedElapsedOrders: s.setSimulatedElapsedOrders,
+      setCopiedTakeoutPhone: s.setCopiedTakeoutPhone,
+      setCopiedGoogleLinkNotice: s.setCopiedGoogleLinkNotice,
+      setBatchSuccessMessage: s.setBatchSuccessMessage,
+      setIsBatchProcessing: s.setIsBatchProcessing,
+      setSelectedResIds: s.setSelectedResIds,
+      setSelectedCalendarStatusFilter: s.setSelectedCalendarStatusFilter,
+      reservationToDeleteId: s.reservationToDeleteId,
+      setReservationToDeleteId: s.setReservationToDeleteId,
+      copiedTakeoutPhone: s.copiedTakeoutPhone,
+      copiedGoogleLinkNotice: s.copiedGoogleLinkNotice,
+      batchSuccessMessage: s.batchSuccessMessage,
+      isBatchProcessing: s.isBatchProcessing,
+      selectedResIds: s.selectedResIds,
+      selectedCalendarStatusFilter: s.selectedCalendarStatusFilter,
+    }))
+  );
 
   const posBridgeUrl = props.posBridgeUrl || "http://127.0.0.1:8060";
   

@@ -1,8 +1,9 @@
-import React, { Component, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Category, Ingredient, Language } from '../../../types';
 import { getLocalizedText, translateTextToLanguage } from '../../../utils/i18n';
 import { getAuthHeader } from '../../../lib/api';
 import { useModalEscape } from '../../../hooks/useModalEscape';
+import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
 
 const ALL_LANGUAGES: Language[] = ['zh', 'en', 'th', 'ja', 'ko', 'vi', 'ru', 'es'];
 
@@ -127,53 +128,7 @@ const normalizeLanguageMap = (primaryInput: any, secondaryInput?: any): Record<L
   return result;
 };
 
-interface ModalErrorBoundaryProps {
-  children: React.ReactNode;
-  onClose: () => void;
-}
 
-interface ModalErrorBoundaryState {
-  hasError: boolean;
-  error: any;
-}
-
-class ModalErrorBoundary extends Component<ModalErrorBoundaryProps, ModalErrorBoundaryState> {
-  state: ModalErrorBoundaryState = { hasError: false, error: null };
-  constructor(props: ModalErrorBoundaryProps) {
-    super(props);
-  }
-  static getDerivedStateFromError(error: any) {
-    return { hasError: true, error };
-  }
-  componentDidCatch(error: any, errorInfo: any) {
-    console.error("Modal Render Error:", error, errorInfo);
-  }
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="fixed inset-0 bg-black/90 backdrop-blur-sm z-50 flex items-center justify-center p-4 text-xs font-sans">
-          <div className="bg-zinc-900 border border-rose-500/50 rounded-2xl p-6 max-w-md w-full text-center space-y-4 shadow-2xl">
-            <div className="text-4xl">⚠️</div>
-            <h3 className="text-base font-bold text-rose-400">彈出視窗載入發生異常 (Modal Error)</h3>
-            <p className="text-zinc-400 text-xs leading-relaxed">
-              此設定表單在初始化渲染時遇到了非預期錯誤，請關閉後重試。
-            </p>
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={this.props.onClose}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-lg transition"
-              >
-                關閉視窗 Close
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
 
 export interface DishFormModalProps {
   isOpen: boolean;
@@ -439,7 +394,7 @@ export const DishFormModal: React.FC<DishFormModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <ModalErrorBoundary onClose={onClose}>
+    <ManagerModalErrorBoundary onClose={onClose}>
       <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 text-xs font-sans" onClick={handleSafeClose}>
         <form onSubmit={handleFormSubmit} className="bg-[#121212] border border-white/10 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
           {/* Modal Header */}
@@ -1176,6 +1131,6 @@ export const DishFormModal: React.FC<DishFormModalProps> = ({
           </div>
         </form>
       </div>
-    </ModalErrorBoundary>
+    </ManagerModalErrorBoundary>
   );
 };

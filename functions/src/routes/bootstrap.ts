@@ -3,7 +3,19 @@ import express from 'express';
 import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
-import { processMenuItemSoldOut, evaluateStoreScheduleFromData, setCachedMenu, setCachedCategories, sanitizePublicImageUrl, createGetCachedSettings, setCachedSettings, setCachedServicePause } from '../helpers';
+import {
+  processMenuItemSoldOut,
+  evaluateStoreScheduleFromData,
+  cachedMenu,
+  cachedCategories,
+  CACHE_TTL_MS,
+  setCachedMenu,
+  setCachedCategories,
+  sanitizePublicImageUrl,
+  createGetCachedSettings,
+  setCachedSettings,
+  setCachedServicePause,
+} from '../helpers';
 import { verifyStaffToken } from '../auth';
 import { invalidateTablesCache, maskPreservedForPublic } from './tables';
 
@@ -97,6 +109,16 @@ export function invalidatePublicBootstrapCache() {
   invalidateTablesCache();
 }
 
+/**
+ * ⚡ 僅清除桌位相關快取 (保留 60s 溫熱的菜單、分類、系統設定快取)
+ * 供內用下單、結帳等高頻桌位狀態異動調用，避免每次下單都重讀 104 筆菜單 + 10 筆分類
+ */
+export function invalidateTablesOnlyCache() {
+  cachedPublicBootstrap = null;
+  cachedStaffBootstrap = null;
+  invalidateTablesCache();
+}
+
 export function registerBootstrapRoutes(app: express.Application, ctx: RouteContext) {
   const { db, storageBucket, requireStaffAuth, createRateLimiter, sendErrorResponse } = ctx;
   const _storageBucket = storageBucket; // alias for unused var
@@ -174,18 +196,105 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
         });
       }
       
+      const now = new Date();
+
+      const categoriesPromise: Promise<any[]> =
+        !wantsFresh && cachedCategories && (nowMs - cachedCategories.timestamp < CACHE_TTL_MS)
+          ? Promise.resolve(cachedCategories.data)
+          : db.collection('categories')
+              .select('id', 'name', 'showOnCustomerPage', 'orderIndex')
+              .get()
+              .then((snap) => {
+                const list = snap.docs
+                  .map((doc) => {
+                    const d = doc.data() as any;
+                    return { ...d, id: d.id ?? doc.id };
+                  })
+                  .sort((a, b) => {
+                    const idxA = typeof a.orderIndex === 'number' && Number.isFinite(a.orderIndex) ? a.orderIndex : 999999;
+                    const idxB = typeof b.orderIndex === 'number' && Number.isFinite(b.orderIndex) ? b.orderIndex : 999999;
+                    return idxA !== idxB ? idxA - idxB : String(a.id ?? '').localeCompare(String(b.id ?? ''));
+                  });
+                setCachedCategories({ data: list, timestamp: nowMs });
+                return list;
+              });
+
+      const menuPromise: Promise<any[]> =
+        !wantsFresh && cachedMenu && (nowMs - cachedMenu.timestamp < CACHE_TTL_MS)
+          ? Promise.resolve(cachedMenu.data)
+          : db.collection('menu')
+              .select('id', 'category', 'name', 'price', 'image', 'thumbnailUrl', 'avifUrl', 'avifThumbnailUrl', 'description', 'available', 'isSetMeal', 'requiredSaucesOption', 'hasNoodlesOption', 'hasCoconutsMilkOption', 'containsBeef', 'containsPork', 'containsSeafood', 'isNotSpicy', 'customAddOns', 'recipe', 'orderIndex', 'isTakeoutAvailable', 'soldOutAt', 'soldOutType', 'soldOutDate', 'trackInventory', 'inventoryCount', 'stockStatus')
+              .get()
+              .then((snap) => {
+                const rawItems = snap.docs.map((doc) => {
+                  const d = doc.data() as any;
+                  return {
+                    id: d.id ?? doc.id,
+                    category: d.category ?? 'uncategorized',
+                    name: d.name ?? { zh: '' },
+                    price: typeof d.price === 'number' ? d.price : 0,
+                    image: d.image ?? '',
+                    thumbnailUrl: d.thumbnailUrl ?? '',
+                    avifUrl: d.avifUrl ?? '',
+                    avifThumbnailUrl: d.avifThumbnailUrl ?? '',
+                    description: d.description ?? { zh: '' },
+                    available: !!d.available || !!d.isAvailable, // fallback for legacy, but map to available
+                    soldOutType: d.soldOutType || (d.available || d.isAvailable ? 'none' : 'permanent'),
+                    soldOutDate: d.soldOutDate ?? null,
+                    isSetMeal: !!d.isSetMeal,
+                    requiredSaucesOption: !!d.requiredSaucesOption,
+                    hasNoodlesOption: !!d.hasNoodlesOption,
+                    hasCoconutsMilkOption: !!d.hasCoconutsMilkOption,
+                    containsBeef: !!d.containsBeef,
+                    containsPork: !!d.containsPork,
+                    containsSeafood: !!d.containsSeafood,
+                    isNotSpicy: !!d.isNotSpicy,
+                    customAddOns: d.customAddOns ?? [],
+                    recipe: d.recipe ?? [],
+                    orderIndex: typeof d.orderIndex === 'number' ? d.orderIndex : 0,
+                    isTakeoutAvailable: d.isTakeoutAvailable !== false,
+                    soldOutAt: d.soldOutAt ?? null,
+                    trackInventory: !!d.trackInventory,
+                    inventoryCount: d.trackInventory ? (typeof d.inventoryCount === 'number' ? d.inventoryCount : 0) : null,
+                    stockStatus: d.stockStatus || (d.available ? 'AVAILABLE' : 'SOLD_OUT'),
+                    _docId: doc.id,
+                  };
+                });
+                const processed = rawItems
+                  .map((item: any) => {
+                    const p = processMenuItemSoldOut(item, now);
+                    delete p._docId;
+                    return p;
+                  })
+                  .sort((a: any, b: any) => {
+                    const idxA = typeof a.orderIndex === 'number' && Number.isFinite(a.orderIndex) ? a.orderIndex : 999999;
+                    const idxB = typeof b.orderIndex === 'number' && Number.isFinite(b.orderIndex) ? b.orderIndex : 999999;
+                    return idxA !== idxB ? idxA - idxB : String(a.id ?? '').localeCompare(String(b.id ?? ''));
+                  });
+                setCachedMenu({ data: processed, timestamp: nowMs });
+                return processed;
+              });
+
+      const settingsPromise: Promise<any> = !wantsFresh
+        ? getCachedSettings()
+        : db.collection('settings').doc('system').get().then((snap) => {
+            const data = snap.data() || {};
+            setCachedSettings({ data, timestamp: nowMs });
+            return data;
+          });
+
       const [
-        categoriesSnap,
-        menuSnap,
+        processedCategories,
+        rawProcessedItems,
         tablesSnap,
-        systemDoc,
+        sysData,
         ingredientsSnap,
         reservationsSnap
       ] = await Promise.all([
-        db.collection('categories').select('id', 'name', 'showOnCustomerPage', 'orderIndex').get(),
-        db.collection('menu').select('id', 'category', 'name', 'price', 'image', 'thumbnailUrl', 'avifUrl', 'avifThumbnailUrl', 'description', 'available', 'isSetMeal', 'requiredSaucesOption', 'hasNoodlesOption', 'hasCoconutsMilkOption', 'containsBeef', 'containsPork', 'containsSeafood', 'isNotSpicy', 'customAddOns', 'recipe', 'orderIndex', 'isTakeoutAvailable', 'soldOutAt', 'soldOutType', 'soldOutDate', 'trackInventory', 'inventoryCount', 'stockStatus').get(),
+        categoriesPromise,
+        menuPromise,
         db.collection('tables').select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'preservedSource', 'mergedWith').get(),
-        db.collection('settings').doc('system').get(),
+        settingsPromise,
         isStaffRequest 
           ? db.collection('ingredients').select('id', 'name', 'stock', 'minThreshold', 'unit').get()
           : Promise.resolve({ docs: [] }),
@@ -195,55 +304,15 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
       ]);
 
       // 🧹 顧客端 payload 過濾畸形/內嵌 base64 圖片，避免 bootstrap 膨脹 (員工端保留原值以免編輯時覆寫)
-      const img = (v: unknown) => isStaffRequest ? (v ?? '') : sanitizePublicImageUrl(v);
-
-      const now = new Date();
-      const items = menuSnap.docs.map(doc => {
-        const d = doc.data() as any;
-        return {
-          id: d.id ?? doc.id,
-          category: d.category ?? 'uncategorized',
-          name: d.name ?? { zh: '' },
-          price: typeof d.price === 'number' ? d.price : 0,
-          image: img(d.image),
-          thumbnailUrl: img(d.thumbnailUrl),
-          avifUrl: img(d.avifUrl),
-          avifThumbnailUrl: img(d.avifThumbnailUrl),
-          description: d.description ?? { zh: '' },
-          available: !!d.available || !!d.isAvailable, // fallback for legacy, but map to available
-          soldOutType: d.soldOutType || (d.available || d.isAvailable ? 'none' : 'permanent'),
-          soldOutDate: d.soldOutDate ?? null,
-          isSetMeal: !!d.isSetMeal,
-          requiredSaucesOption: !!d.requiredSaucesOption,
-          hasNoodlesOption: !!d.hasNoodlesOption,
-          hasCoconutsMilkOption: !!d.hasCoconutsMilkOption,
-          containsBeef: !!d.containsBeef,
-          containsPork: !!d.containsPork,
-          containsSeafood: !!d.containsSeafood,
-          isNotSpicy: !!d.isNotSpicy,
-          customAddOns: d.customAddOns ?? [],
-          recipe: d.recipe ?? [],
-          orderIndex: typeof d.orderIndex === 'number' ? d.orderIndex : 0,
-          isTakeoutAvailable: d.isTakeoutAvailable !== false,
-          soldOutAt: d.soldOutAt ?? null,
-          trackInventory: !!d.trackInventory,
-          inventoryCount: d.trackInventory ? (typeof d.inventoryCount === 'number' ? d.inventoryCount : 0) : null,
-          stockStatus: d.stockStatus || (d.available ? 'AVAILABLE' : 'SOLD_OUT'),
-          _docId: doc.id
-        };
-      });
-
-      const processedItems = items
-        .map((item: any) => {
-          const processed = processMenuItemSoldOut(item, now);
-          delete processed._docId;
-          return processed;
-        })
-        .sort((a: any, b: any) => {
-          const idxA = typeof a.orderIndex === 'number' && Number.isFinite(a.orderIndex) ? a.orderIndex : 999999;
-          const idxB = typeof b.orderIndex === 'number' && Number.isFinite(b.orderIndex) ? b.orderIndex : 999999;
-          return idxA !== idxB ? idxA - idxB : String(a.id ?? '').localeCompare(String(b.id ?? ''));
-        });
+      const processedItems = isStaffRequest
+        ? rawProcessedItems
+        : rawProcessedItems.map((item: any) => ({
+            ...item,
+            image: sanitizePublicImageUrl(item.image),
+            thumbnailUrl: sanitizePublicImageUrl(item.thumbnailUrl),
+            avifUrl: sanitizePublicImageUrl(item.avifUrl),
+            avifThumbnailUrl: sanitizePublicImageUrl(item.avifThumbnailUrl),
+          }));
 
       const tables = tablesSnap.docs.map(doc => {
         const tb = { ...(doc.data() as any) };
@@ -263,19 +332,7 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
         return tb;
       });
 
-      const sysData = systemDoc.data() || {};
       const schedule = evaluateStoreScheduleFromData(sysData, nowMs);
-
-      const processedCategories = categoriesSnap.docs
-        .map(doc => {
-          const d = doc.data() as any;
-          return { ...d, id: d.id ?? doc.id };
-        })
-        .sort((a, b) => {
-          const idxA = typeof a.orderIndex === 'number' && Number.isFinite(a.orderIndex) ? a.orderIndex : 999999;
-          const idxB = typeof b.orderIndex === 'number' && Number.isFinite(b.orderIndex) ? b.orderIndex : 999999;
-          return idxA !== idxB ? idxA - idxB : String(a.id ?? '').localeCompare(String(b.id ?? ''));
-        });
 
       const responsePayload = {
         menu: processedItems,

@@ -1150,7 +1150,7 @@ ${customerDetails}
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
     const now = Date.now();
-    const LEASE_DURATION_MS = 45 * 1000;
+    const LEASE_DURATION_MS = 75 * 1000;
     const nowIso = new Date(now).toISOString();
     const expiresAtIso = new Date(now + LEASE_DURATION_MS).toISOString();
 
@@ -1182,7 +1182,7 @@ ${customerDetails}
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
     const now = Date.now();
-    const LEASE_DURATION_MS = 45 * 1000;
+    const LEASE_DURATION_MS = 75 * 1000;
     const nowIso = new Date(now).toISOString();
     const expiresAtIso = new Date(now + LEASE_DURATION_MS).toISOString();
 

@@ -116,6 +116,8 @@ interface ManagerDashboardProps {
   popularItemIds?: string[];
   onUpdatePopularItemIds?: (ids: string[]) => Promise<{ success: boolean; error?: string }>;
   printerIp?: string;
+  printLogs?: any[];
+  refreshPrintLogs?: () => Promise<void>;
   onPrintTestPage?: (target?: 'kitchen' | 'bill' | 'all', settings?: { kitchen?: any; bill?: any }) => Promise<{ success: boolean; error?: string; message?: string }>;
   onAddIngredient?: (
     id: string,
@@ -194,6 +196,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   popularItemIds = [],
   onUpdatePopularItemIds,
   printerIp = PRINTER_CONSTANTS.DEFAULT_IP,
+  printLogs: propPrintLogs,
+  refreshPrintLogs,
   onPrintTestPage,
   onAddIngredient,
   memberPointsRatio = 20,
@@ -278,14 +282,11 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
 
   // Table Config States
   const {
-    setIsTableFormOpen, setEditingTableObj,
-    setTableError, setTableSuccess
+    setIsTableFormOpen, setEditingTableObj
   } = useDashboardStore(
     useShallow(state => ({
       setIsTableFormOpen: state.setIsTableFormOpen,
-      setEditingTableObj: state.setEditingTableObj,
-      setTableError: state.setTableError,
-      setTableSuccess: state.setTableSuccess
+      setEditingTableObj: state.setEditingTableObj
     }))
   );
   const [selectedQrPreviewId, setSelectedQrPreviewId] = useState<string>('1');
@@ -298,14 +299,13 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
 
   // Custom reusable confirmation dialog modal state, Member modal trigger & Reactive form modal setters
   const {
-    confirmActionModal, setConfirmActionModal, setAddMemberModalOpen,
+    setConfirmActionModal, setAddMemberModalOpen,
     setEditingItem, setIsDishFormOpen,
     setEditingCategory, setIsCatFormOpen,
     setEditingResObj, setIsResFormOpen,
     setAdjustPointsModal
   } = useDashboardStore(
     useShallow(state => ({
-      confirmActionModal: state.confirmActionModal,
       setConfirmActionModal: state.setConfirmActionModal,
       setAddMemberModalOpen: state.setAddMemberModalOpen,
       setEditingItem: state.setEditingItem,
@@ -470,7 +470,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     handleTestBridgeOpenDrawer,
     handleTestBridgePrintLPT1,
     handleSavePrinters,
-  } = useManagerPrinterAndBridge({ activeSubTab });
+  } = useManagerPrinterAndBridge({ activeSubTab, printLogs: propPrintLogs, refreshPrintLogs });
 
   // Today's bestsellers, takeout sequence status & Google member points hooks
   const {
@@ -588,7 +588,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             orders={orders}
             menuItems={menuItems}
             tables={tables}
-            categories={categories}
             reservations={reservations}
             minSpend={minSpend}
             isOpen={isOpen}
@@ -608,7 +607,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             getPanelWidthClass={getPanelWidthClass}
             staffPin={staffPin}
             setCheckoutSuccessData={setCheckoutSuccessData}
-            confirmActionModal={confirmActionModal}
             setConfirmActionModal={setConfirmActionModal}
             billPrinter={billPrinter}
             posBridgeUrl={posBridgeUrl}
@@ -643,7 +641,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       {activeSubTab === 'inventory' && (
         <ErrorBoundary fallbackTitle="進銷存模組異常" fallbackMessage="庫存與耗損模組發生錯誤，不影響其他營業分頁運作。">
           <ManagerInventoryTab
-            analytics={analytics}
             ingredients={ingredients}
             menuItems={menuItems}
             handleRestockClick={handleRestockClick}
@@ -704,8 +701,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             tables={tables}
             selectedQrPreviewId={selectedQrPreviewId}
             setSelectedQrPreviewId={setSelectedQrPreviewId}
-            setTableError={setTableError}
-            setTableSuccess={setTableSuccess}
             copiedTableId={copiedTableId}
             setCopiedTableId={setCopiedTableId}
           />
@@ -883,8 +878,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
           onEditTable={onEditTable}
           onAddReservation={onAddReservation}
           onEditReservation={onEditReservation}
-          onRestock={onRestock!}
           checkoutSuccessData={checkoutSuccessData}
+          setCheckoutSuccessData={setCheckoutSuccessData}
           handleSavePointsAdjustment={handleSavePointsAdjustment}
           loadMembers={loadMembers}
           handleBulkDeleteOrders={handleBulkDeleteOrders}

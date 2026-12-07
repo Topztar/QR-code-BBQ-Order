@@ -14,7 +14,7 @@ export function registerMembersRoutes(app: express.Application, ctx: any) {
   // GET /members — list all members (staff-only view)
   get('/members', requireStaffAuth, async (_req: express.Request, res: express.Response) => {
     try {
-      const snap = await membersRef.get();
+      const snap = await membersRef.limit(500).get();
       const members = snap.docs.map((doc: any) => ({ ...doc.data() }));
       res.json(members);
     } catch (err) {
@@ -48,23 +48,24 @@ export function registerMembersRoutes(app: express.Application, ctx: any) {
       }
 
       const docRef = membersRef.doc(email);
-      let newBalance = 0;
 
-      await db.runTransaction(async (t: any) => {
+      const updatedMember = await db.runTransaction(async (t: any) => {
         const doc = await t.get(docRef);
         if (!doc.exists) {
           throw new Error('會員不存在，無法儲值');
         }
-        const currentBalance = doc.data()?.balance || 0;
-        newBalance = currentBalance + amtNum;
+        const existingData = doc.data() || {};
+        const currentBalance = existingData.balance || 0;
+        const newBalance = currentBalance + amtNum;
+        const updatedAt = Date.now();
         t.update(docRef, {
           balance: newBalance,
-          updatedAt: Date.now()
+          updatedAt
         });
+        return { ...existingData, balance: newBalance, updatedAt };
       });
 
-      const updatedDoc = await docRef.get();
-      res.json({ success: true, member: updatedDoc.data() });
+      res.json({ success: true, member: updatedMember });
     } catch (err) {
       sendErrorResponse(res, err, '會員儲值失敗');
     }
@@ -87,25 +88,29 @@ export function registerMembersRoutes(app: express.Application, ctx: any) {
       const earnedPoints = calculateEarnedPoints(amtNum, ratio);
 
 
-      await db.runTransaction(async (t: any) => {
+      const updatedMember = await db.runTransaction(async (t: any) => {
         const doc = await t.get(docRef);
         if (!doc.exists) {
           throw new Error('會員不存在，無法扣款');
         }
-        const currentBalance = doc.data()?.balance || 0;
+        const existingData = doc.data() || {};
+        const currentBalance = existingData.balance || 0;
         if (currentBalance < amtNum) {
           throw new Error('會員儲值金餘額不足');
         }
 
+        const newBalance = currentBalance - amtNum;
+        const newPoints = (existingData.points || 0) + earnedPoints;
+        const updatedAt = Date.now();
         t.update(docRef, {
-          balance: currentBalance - amtNum,
-          points: (doc.data()?.points || 0) + earnedPoints,
-          updatedAt: Date.now()
+          balance: newBalance,
+          points: newPoints,
+          updatedAt
         });
+        return { ...existingData, balance: newBalance, points: newPoints, updatedAt };
       });
 
-      const updatedDoc = await docRef.get();
-      res.json({ success: true, member: updatedDoc.data(), earnedPoints });
+      res.json({ success: true, member: updatedMember, earnedPoints });
     } catch (err: any) {
       if (err.message && (err.message.includes('餘額不足') || err.message.includes('不存在'))) {
         return res.status(400).json({ error: err.message });

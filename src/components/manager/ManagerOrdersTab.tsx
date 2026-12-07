@@ -3,8 +3,8 @@ import { Trash2, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Order } from '../../types';
 import { apiFetch } from '../../lib/api';
 import { isTakeoutOrder } from '../../utils/orderUtils';
-import { collection, query, orderBy, limit, startAfter, getDocs, where, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
+import { getFirestoreDb, getFirestoreModule } from '../../lib/firebase';
 
 interface ManagerOrdersTabProps {
   setShowBulkDeleteOrdersModal: (show: boolean) => void;
@@ -64,6 +64,14 @@ export const ManagerOrdersTab: React.FC<ManagerOrdersTabProps> = ({
   const handleLoadMoreHistory = async () => {
     setLoadingHistory(true);
     try {
+      const [db, { collection, query, orderBy, limit, startAfter, getDocs, where }] = await Promise.all([
+        getFirestoreDb(),
+        getFirestoreModule(),
+      ]);
+      if (!db) {
+        alert('資料庫尚未就緒，請稍後再試。');
+        return;
+      }
       let q = query(
         collection(db, 'orders'),
         orderBy('createdAt', 'desc'),

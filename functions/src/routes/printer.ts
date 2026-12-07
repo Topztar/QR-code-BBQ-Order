@@ -210,105 +210,126 @@ post('/printer/open-drawer', requireStaffAuth, async (_req, res) => {
 
 // Printer Ping Test
 get('/printer/ping', async (req, res) => {
-  const systemDoc = await db.collection('settings').doc('system').get();
-  const sysData = systemDoc.data() || {};
-  const ip = (req.query.ip as string) || sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP;
-  const isMock = req.query.simulate === 'true' || ip.toLowerCase().includes('mock') || ip.toLowerCase().includes('simulate');
+  try {
+    const sysData = (await getCachedSettings()) || {};
+    const ip = (req.query.ip as string) || sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP;
+    const isMock = req.query.simulate === 'true' || ip.toLowerCase().includes('mock') || ip.toLowerCase().includes('simulate');
 
-  if (isMock) {
-    return res.json({
-      reachable: true,
-      ip,
-      port: PRINTER_CONSTANTS.DEFAULT_PORT,
-      simulated: true,
-      timestamp: new Date().toISOString()
-    });
-  }
-
-  // Probe hardware availability on port 9100
-  const socket = new net.Socket();
-  let completed = false;
-
-  socket.setTimeout(PRINTER_CONSTANTS.CONNECTION_TIMEOUT_MS);
-
-  const cleanUp = () => {
-    socket.removeAllListeners();
-    if (!socket.destroyed) {
-      socket.destroy();
-    }
-  };
-
-  socket.on('connect', () => {
-    if (!completed) {
-      completed = true;
-      cleanUp();
-      res.json({
+    if (isMock) {
+      return res.json({
         reachable: true,
         ip,
         port: PRINTER_CONSTANTS.DEFAULT_PORT,
-        simulated: false,
+        simulated: true,
         timestamp: new Date().toISOString()
       });
     }
-  });
 
-  socket.on('error', (err) => {
-    if (!completed) {
-      completed = true;
-      cleanUp();
-      res.json({
+    // Fast-fail private RFC1918 / loopback LAN IPs on Cloud Functions runtime (<5ms instead of 3s TCP timeout)
+    const isPrivateLanIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(ip.trim());
+    const isCloudFunctionsRuntime =
+      process.env.FUNCTIONS_EMULATOR !== 'true' &&
+      Boolean(process.env.K_SERVICE || process.env.FUNCTION_TARGET);
+    if (isPrivateLanIp && isCloudFunctionsRuntime) {
+      return res.status(200).json({
         reachable: false,
+        online: false,
+        status: 'offline',
+        reason: 'private_lan_unreachable_from_cloud',
+        message: '雲端環境無法直接連線店內區域網路出單機，請透過本機 POS Bridge 檢測。',
         ip,
         port: PRINTER_CONSTANTS.DEFAULT_PORT,
         simulated: false,
-        error: err.message,
         timestamp: new Date().toISOString()
       });
     }
-  });
 
-  socket.on('timeout', () => {
-    if (!completed) {
-      completed = true;
+    // Probe hardware availability on port 9100
+    const socket = new net.Socket();
+    let completed = false;
+
+    socket.setTimeout(PRINTER_CONSTANTS.CONNECTION_TIMEOUT_MS);
+
+    const cleanUp = () => {
+      socket.removeAllListeners();
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    };
+
+    socket.on('connect', () => {
+      if (!completed) {
+        completed = true;
+        cleanUp();
+        res.json({
+          reachable: true,
+          ip,
+          port: PRINTER_CONSTANTS.DEFAULT_PORT,
+          simulated: false,
+          timestamp: new Date().toISOString()
+        });
+      }
+    });
+
+    socket.on('error', (err) => {
+      if (!completed) {
+        completed = true;
+        cleanUp();
+        res.json({
+          reachable: false,
+          ip,
+          port: PRINTER_CONSTANTS.DEFAULT_PORT,
+          simulated: false,
+          error: err.message,
+          timestamp: new Date().toISOString()
+        });
+      }
+    });
+
+    socket.on('timeout', () => {
+      if (!completed) {
+        completed = true;
+        cleanUp();
+        res.json({
+          reachable: false,
+          ip,
+          port: PRINTER_CONSTANTS.DEFAULT_PORT,
+          simulated: false,
+          error: 'Network connection timeout (ETIMEDOUT) - Socket destroyed',
+          timestamp: new Date().toISOString()
+        });
+      }
+    });
+
+    socket.on('close', () => {
       cleanUp();
-      res.json({
-        reachable: false,
-        ip,
-        port: PRINTER_CONSTANTS.DEFAULT_PORT,
-        simulated: false,
-        error: 'Network connection timeout (ETIMEDOUT) - Socket destroyed',
-        timestamp: new Date().toISOString()
-      });
-    }
-  });
+    });
 
-  socket.on('close', () => {
-    cleanUp();
-  });
-
-  try {
-    socket.connect(PRINTER_CONSTANTS.DEFAULT_PORT, ip);
-  } catch (err: any) {
-    if (!completed) {
-      completed = true;
-      cleanUp();
-      res.json({
-        reachable: false,
-        ip,
-        port: PRINTER_CONSTANTS.DEFAULT_PORT,
-        simulated: false,
-        error: err?.message || 'Failed to initiate TCP connection',
-        timestamp: new Date().toISOString()
-      });
+    try {
+      socket.connect(PRINTER_CONSTANTS.DEFAULT_PORT, ip);
+    } catch (err: any) {
+      if (!completed) {
+        completed = true;
+        cleanUp();
+        res.json({
+          reachable: false,
+          ip,
+          port: PRINTER_CONSTANTS.DEFAULT_PORT,
+          simulated: false,
+          error: err?.message || 'Failed to initiate TCP connection',
+          timestamp: new Date().toISOString()
+        });
+      }
     }
+  } catch (error) {
+    sendErrorResponse(res, error);
   }
 });
 
 // Get Printer Settings
 get('/printer/settings', async (_req, res) => {
   try {
-    const systemDoc = await db.collection('settings').doc('system').get();
-    const sysData = systemDoc.data() || {};
+    const sysData = (await getCachedSettings()) || {};
     const defaultSettings = {
       kitchen: {
         enabled: true,

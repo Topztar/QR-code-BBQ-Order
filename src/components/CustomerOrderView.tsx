@@ -205,7 +205,6 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         searchParams.get('action') === 'order'
     );
   });
-  const [activeCustomerReservation, _setActiveCustomerReservation] = useState<Reservation | null>(null);
   const [urlReservationParams, setUrlReservationParams] = useState<any>(null);
   const [validUrlReservationParams, setValidUrlReservationParams] = useState<any>(null);
   const [urlReservationCheckDone, setUrlReservationCheckDone] = useState(false);
@@ -394,7 +393,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const isCurrentSlotReservableOnly =
     isReservableOnlyNowProp !== undefined ? isReservableOnlyNowProp : scheduleEvaluation.isReservableOnlyNow;
 
-  const isHasReservation = Boolean(activeCustomerReservation || validUrlReservationParams?.reservationNo);
+  const isHasReservation = Boolean(validUrlReservationParams?.reservationNo);
 
   const isStoreCurrentlyOpen = useMemo(() => {
     if (!isOpen) return false;
@@ -419,11 +418,9 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   // Hook: useCustomerCart
   const {
     cart,
-    setCart: _setCart,
     isCartOpen,
     setIsCartOpen,
     hoverCartItem,
-    setHoverCartItem: _setHoverCartItem,
     isHoverCartOpen,
     setIsHoverCartOpen,
     handleAddToCart: hookAddToCart,
@@ -434,7 +431,6 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     activeCombosAndDiscounts,
     promoComboDiscount,
     cartSubtotal,
-    discountedSubtotal: _discountedSubtotal,
     expressFee,
     cartTotal,
     cartItemsCount,
@@ -973,7 +969,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         setOrderSentSuccess={setOrderSentSuccess}
         activeOrders={activeOrders}
         orderError={orderError}
-        activeCustomerReservation={activeCustomerReservation}
+        activeCustomerReservation={null}
         setShowReservationModal={setShowReservationModal}
       />
 

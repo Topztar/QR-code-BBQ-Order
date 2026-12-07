@@ -2,8 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { KdsSession } from '../types';
 import { safeStorage } from '../lib/safeStorage';
 import { apiFetch } from '../lib/api';
-import { db, isFirebaseSyncEnabled } from '../lib/firebase';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { isFirebaseSyncEnabled, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { sessionAuth } from '../lib/sessionAuth';
 
 
@@ -48,32 +47,44 @@ export function useKdsMutexSession(
   }, [activeTab]);
 
   useEffect(() => {
-    // GUARD: Do not attach listeners without verified session credentials
-    if (activeTab === 'customer' || !isStaffAuthenticated) return;
+    // GUARD: Attach KDS presence listener strictly on kitchen view with verified session credentials
+    if (activeTab !== 'kitchen' || !isStaffAuthenticated) return;
     let unsubscribeFirestore = () => {};
     let isCancelled = false;
 
     if (isFirebaseSyncEnabled()) {
-      unsubscribeFirestore = onSnapshot(doc(db, 'kds_presence', 'kitchen'), (snapshot) => {
-        if (isCancelled) return;
-        if (snapshot.exists()) {
-          const data = snapshot.data();
-          const formatted: KdsSession = {
-            activeKitchenDeviceId: data.activeKitchenDeviceId || null,
-            claimedAt: data.claimedAt || null,
-            lastHeartbeat: data.lastHeartbeat || null,
-            leaseExpiresAt: data.leaseExpiresAt || null
-          };
-          setKdsSession(formatted);
-          if (currentRoleRef.current === 'kitchen' && formatted.activeKitchenDeviceId && formatted.activeKitchenDeviceId !== currentDeviceId) {
-            setIsKitchenPreempted(true);
-          }
-        } else {
-          setKdsSession(null);
+      (async () => {
+        try {
+          const [db, { doc, onSnapshot }] = await Promise.all([
+            getFirestoreDb(),
+            getFirestoreModule(),
+          ]);
+          if (isCancelled || !db) return;
+
+          unsubscribeFirestore = onSnapshot(doc(db, 'kds_presence', 'kitchen'), (snapshot) => {
+            if (isCancelled) return;
+            if (snapshot.exists()) {
+              const data = snapshot.data();
+              const formatted: KdsSession = {
+                activeKitchenDeviceId: data.activeKitchenDeviceId || null,
+                claimedAt: data.claimedAt || null,
+                lastHeartbeat: data.lastHeartbeat || null,
+                leaseExpiresAt: data.leaseExpiresAt || null
+              };
+              setKdsSession(formatted);
+              if (currentRoleRef.current === 'kitchen' && formatted.activeKitchenDeviceId && formatted.activeKitchenDeviceId !== currentDeviceId) {
+                setIsKitchenPreempted(true);
+              }
+            } else {
+              setKdsSession(null);
+            }
+          }, (error) => {
+            console.warn('[KDS Presence] Firestore subscription error:', error);
+          });
+        } catch (err) {
+          console.warn('[KDS Presence] Failed to initialize Firestore listener:', err);
         }
-      }, (error) => {
-        console.warn('[KDS Presence] Firestore subscription error:', error);
-      });
+      })();
     }
 
     return () => {
@@ -122,7 +133,7 @@ export function useKdsMutexSession(
       } catch (err) {
         console.warn('[KDS Heartbeat Network Error]', err);
       }
-    }, 15000);
+    }, 30000);
 
     return () => {
       clearInterval(heartbeatInterval);

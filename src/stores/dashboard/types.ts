@@ -117,11 +117,6 @@ export interface TableSlice {
   editingTableObj: TableConfig | null;
   setEditingTableObj: (obj: TableConfig | null) => void;
   
-  /** @deprecated No-op shim retained for ManagerDashboard compatibility */
-  setTableError: (val: string | null) => void;
-  /** @deprecated No-op shim retained for ManagerDashboard compatibility */
-  setTableSuccess: (val: string | null) => void;
-  
   selectedFineTuneTableId: string | null;
   setSelectedFineTuneTableId: (id: string | null) => void;
   
@@ -193,9 +188,6 @@ export interface UISlice {
   setIsResFormOpen: (open: boolean) => void;
   editingResObj: Reservation | null;
   setEditingResObj: (res: Reservation | null) => void;
-
-  quickRestockItem: any | null;
-  setQuickRestockItem: (item: any | null) => void;
 
   adjustPointsModal: any | null;
   setAdjustPointsModal: (modal: any | null) => void;

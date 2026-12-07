@@ -4,6 +4,7 @@ import { Category, Language, MenuItem, SoldOutType } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 
 interface ManagerMenuTabProps {
   currentLang: Language;
@@ -50,7 +51,21 @@ export const ManagerMenuTab: React.FC<ManagerMenuTabProps> = ({
     setIsCategorySortingMode,
     setHasUnsavedCategoryOrder,
     setConfirmActionModal,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      localMenuItemOrder: s.localMenuItemOrder,
+      setLocalMenuItemOrder: s.setLocalMenuItemOrder,
+      isMenuItemSortingMode: s.isMenuItemSortingMode,
+      setIsMenuItemSortingMode: s.setIsMenuItemSortingMode,
+      setHasUnsavedMenuItemOrder: s.setHasUnsavedMenuItemOrder,
+      localCategoryOrder: s.localCategoryOrder,
+      setLocalCategoryOrder: s.setLocalCategoryOrder,
+      isCategorySortingMode: s.isCategorySortingMode,
+      setIsCategorySortingMode: s.setIsCategorySortingMode,
+      setHasUnsavedCategoryOrder: s.setHasUnsavedCategoryOrder,
+      setConfirmActionModal: s.setConfirmActionModal,
+    }))
+  );
 
   const [draggedMenuItemId, setDraggedMenuItemId] = useState<string | null>(null);
   const [draggedCategoryId, setDraggedCategoryId] = useState<string | null>(null);

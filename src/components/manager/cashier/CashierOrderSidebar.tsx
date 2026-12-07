@@ -5,6 +5,7 @@ import { Order, MenuItem, Language } from '../../../types';
 import { TakeoutLiveCard } from '../TakeoutLiveCard';
 import { CashierOrderCard } from '../CashierOrderCard';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 import { isTakeoutOrder } from '../../../utils/orderUtils';
 
 export interface CashierOrderSidebarProps {
@@ -33,7 +34,14 @@ export const CashierOrderSidebar: React.FC<CashierOrderSidebarProps> = ({
     setCashierListFilter,
     selectedCashierOrderId,
     simulatedElapsedOrders
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      cashierListFilter: s.cashierListFilter,
+      setCashierListFilter: s.setCashierListFilter,
+      selectedCashierOrderId: s.selectedCashierOrderId,
+      simulatedElapsedOrders: s.simulatedElapsedOrders,
+    }))
+  );
 
   const filteredCashierOrders = useMemo(() => {
     switch (cashierListFilter) {

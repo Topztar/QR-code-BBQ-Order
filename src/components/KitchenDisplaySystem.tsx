@@ -119,8 +119,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     playOvertimeBeepSound,
     stopSpeech,
     beepSim,
-    setBeepSim: _setBeepSim,
-    notifyNewOrders,
     notifyStatusChange,
     isAudioLeader,
     claimAudioLeader,
@@ -374,28 +372,35 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   const triggerPrinterPing = useCallback(
     async (ip: string) => {
       if (!isMountedRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const trimmedIp = (ip || '').trim();
+      if (!trimmedIp) return;
+
+      const isNonLocalHost =
+        typeof window !== 'undefined' &&
+        !['localhost', '127.0.0.1'].includes(window.location.hostname);
+      const isPrivateLanIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(trimmedIp);
+
+      if (isNonLocalHost && isPrivateLanIp) {
+        setPingState({
+          reachable: false,
+          loading: false,
+          skipped: true,
+          error: null,
+          lastChecked: new Date().toLocaleTimeString(),
+        });
+        return;
+      }
+
       setPingState((prev) => ({ ...prev, loading: true, error: null, skipped: false }));
       try {
-        let isReachable = false;
-        let lastErr: any = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          if (!isMountedRef.current) return;
-          try {
-            isReachable = await checkPrinterReachability(ip);
-            if (isReachable) break;
-          } catch (e) {
-            lastErr = e;
-          }
-          if (attempt < 2) {
-            await new Promise((res) => setTimeout(res, 800));
-          }
-        }
+        const isReachable = await checkPrinterReachability(trimmedIp);
 
         if (!isMountedRef.current) return;
         setPingState({
           reachable: isReachable,
           loading: false,
-          error: isReachable ? null : (lastErr?.message || '印表機離線或無法連線'),
+          error: isReachable ? null : '印表機離線或無法連線',
           lastChecked: new Date().toLocaleTimeString(),
         });
       } catch (err: any) {

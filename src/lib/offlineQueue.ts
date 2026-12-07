@@ -148,14 +148,6 @@ export function addRequestToQueue(
   return newItem;
 }
 
-// Remove specific request from queue by ID
-export function removeRequestFromQueue(id: string) {
-  const queue = getOfflineQueue();
-  const filtered = queue.filter(item => item.id !== id);
-  saveOfflineQueue(filtered);
-  window.dispatchEvent(new CustomEvent('offline_queue_changed', { detail: filtered }));
-}
-
 // Clear entire queue
 export function clearOfflineQueue() {
   saveOfflineQueue([]);

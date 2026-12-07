@@ -8,8 +8,7 @@ import {
   isTakeoutTable,
 } from '@sabay/shared';
 import { apiFetch } from '../lib/api';
-import { db, isFirebaseSyncEnabled, ensureFirebaseAuthReady } from '../lib/firebase';
-import { collection, onSnapshot, query, limit, where, orderBy } from 'firebase/firestore';
+import { isFirebaseSyncEnabled, ensureFirebaseAuthReady, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { removeOrCancelOrder } from '../lib/orders';
 import { getOfflineQueue, addRequestToQueue, removeOrderRequestsFromQueue, processOfflineQueue } from '../lib/offlineQueue';
 import { safeStorage } from '../lib/safeStorage';
@@ -220,6 +219,7 @@ export function useLiveOrders(
   const recentStatusTransitionsRef = useRef<Map<string, RecentOrderTransition>>(new Map());
   const pendingMutationsRef = useRef<Map<string, number>>(new Map());
   const deletedOrderIdsRef = useRef<BoundedSet<string>>(new BoundedSet(1000));
+  const isSnapshotHealthyRef = useRef<boolean>(false);
   const isStaffView = activeTab !== 'customer';
   const [isStaffAuthenticated, setIsStaffAuthenticated] = useState<boolean>(() => sessionAuth.isAuthenticated());
 
@@ -303,6 +303,7 @@ export function useLiveOrders(
       recentStatusTransitionsRef.current.clear();
     }
     if (!isStaffView || !isStaffAuthenticated) {
+      isSnapshotHealthyRef.current = false;
       return () => {
         unsubscribeOrders();
       };
@@ -348,6 +349,7 @@ export function useLiveOrders(
         }
 
         if (!user) {
+          isSnapshotHealthyRef.current = false;
           if (sessionAuth.isAuthenticated()) {
             fetchOrdersFromApi();
             if (!reconnectTimer && !isCancelled) {
@@ -357,6 +359,17 @@ export function useLiveOrders(
               }, 3000);
             }
           }
+          return;
+        }
+
+        const [db, { collection, onSnapshot, query, limit, where, orderBy }] = await Promise.all([
+          getFirestoreDb(),
+          getFirestoreModule(),
+        ]);
+        if (isCancelled || !sessionAuth.isAuthenticated()) return;
+        if (!db) {
+          isSnapshotHealthyRef.current = false;
+          fetchOrdersFromApi();
           return;
         }
 
@@ -382,6 +395,7 @@ export function useLiveOrders(
         } catch (_) {}
 
         unsubscribeOrders = onSnapshot(ordersQuery, (snapshot) => {
+          isSnapshotHealthyRef.current = true;
           if (!isFirstSnapshotOfThisListener) {
             const newlyAdded: Order[] = [];
             snapshot.docChanges().forEach(change => {
@@ -421,6 +435,7 @@ export function useLiveOrders(
           }
           setOrders(reconcileOrders(normalizedOrders));
         }, (error) => {
+          isSnapshotHealthyRef.current = false;
           if ((error as any)?.code === 'unavailable') {
             return;
           }
@@ -444,6 +459,7 @@ export function useLiveOrders(
           }
         });
       } catch (_e) {
+        isSnapshotHealthyRef.current = false;
         fetchOrdersFromApi();
         if (!fallbackPollInterval && !isCancelled) {
           fallbackPollInterval = setInterval(() => {
@@ -475,9 +491,14 @@ export function useLiveOrders(
     };
     window.addEventListener('online', handleOnline);
 
-    // 🛡️ iOS WebKit 喚醒守門員：iPad 鎖定螢幕喚醒後立即觸發主動更新，防禦 WebSocket 靜默斷線
+    // 🛡️ iOS WebKit 喚醒守門員：僅在即時監聽斷線或未啟用時補抓，避免正常切回分頁重抓 200 筆訂單
     const handleVisibility = () => {
-      if (!isCancelled && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (
+        !isCancelled &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        (!isSnapshotHealthyRef.current || !syncActive)
+      ) {
         fetchOrdersFromApi();
       }
     };
@@ -487,6 +508,7 @@ export function useLiveOrders(
 
     return () => {
       isCancelled = true;
+      isSnapshotHealthyRef.current = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (fallbackPollInterval) clearInterval(fallbackPollInterval);
       window.removeEventListener('online', handleOnline);

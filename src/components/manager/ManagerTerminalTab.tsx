@@ -3,6 +3,7 @@ import { ShoppingBag, Minimize2, Maximize2, ShoppingCart, Trash2, ChevronLeft, C
 import { Category, Language, TableConfig } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 
 interface ManagerTerminalTabProps {
   currentLang: Language;
@@ -32,7 +33,22 @@ export const ManagerTerminalTab: React.FC<ManagerTerminalTabProps> = ({
     setTerminalCartPage,
     isTerminalFullScreen,
     setIsTerminalFullScreen,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      terminalCategory: s.terminalCategory,
+      setTerminalCategory: s.setTerminalCategory,
+      terminalTable: s.terminalTable,
+      setTerminalTable: s.setTerminalTable,
+      terminalCart: s.terminalCart,
+      setTerminalCart: s.setTerminalCart,
+      terminalPage: s.terminalPage,
+      setTerminalPage: s.setTerminalPage,
+      terminalCartPage: s.terminalCartPage,
+      setTerminalCartPage: s.setTerminalCartPage,
+      isTerminalFullScreen: s.isTerminalFullScreen,
+      setIsTerminalFullScreen: s.setIsTerminalFullScreen,
+    }))
+  );
   const filteredMenuItems = menuItems.filter(item => item.available && (terminalCategory === 'all' || item.category === terminalCategory));
   const itemsPerPage = 20;
   const totalPages = Math.max(1, Math.ceil(filteredMenuItems.length / itemsPerPage));

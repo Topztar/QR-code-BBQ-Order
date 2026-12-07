@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Maximize2, ShoppingBag, Minus, Plus, Trash2 } from 'lucide-react';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 import { orderCalculationService, formatTableDisplayLabel } from '@sabay/shared';
 import { getLocalizedText } from '../../../utils/i18n';
 import { isTakeoutOrder } from '../../../utils/orderUtils';
@@ -73,7 +74,35 @@ export const CashierOrderDetailPanel: React.FC<CashierOrderDetailPanelProps> = (
     editingOrderTableValue,
     setEditingOrderTableValue,
     simulatedElapsedOrders,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      setSelectedCashierOrderId: s.setSelectedCashierOrderId,
+      selectedCashierOrderId: s.selectedCashierOrderId,
+      cashierCheckoutScope: s.cashierCheckoutScope,
+      setCashierCheckoutScope: s.setCashierCheckoutScope,
+      cashierSelectedMergeOrderIds: s.cashierSelectedMergeOrderIds,
+      setCashierSelectedMergeOrderIds: s.setCashierSelectedMergeOrderIds,
+      cashierDiscountType: s.cashierDiscountType,
+      setCashierDiscountType: s.setCashierDiscountType,
+      cashierDiscountFlat: s.cashierDiscountFlat,
+      setCashierDiscountFlat: s.setCashierDiscountFlat,
+      cashierDiscountRate: s.cashierDiscountRate,
+      setCashierDiscountRate: s.setCashierDiscountRate,
+      cashierSurchargeType: s.cashierSurchargeType,
+      setCashierSurchargeType: s.setCashierSurchargeType,
+      cashierSurchargeFlat: s.cashierSurchargeFlat,
+      setCashierSurchargeFlat: s.setCashierSurchargeFlat,
+      cashierSurchargeRate: s.cashierSurchargeRate,
+      setCashierSurchargeRate: s.setCashierSurchargeRate,
+      isCashierWidthAuto: s.isCashierWidthAuto,
+      setIsCashierWidthAuto: s.setIsCashierWidthAuto,
+      editingOrderTableId: s.editingOrderTableId,
+      setEditingOrderTableId: s.setEditingOrderTableId,
+      editingOrderTableValue: s.editingOrderTableValue,
+      setEditingOrderTableValue: s.setEditingOrderTableValue,
+      simulatedElapsedOrders: s.simulatedElapsedOrders,
+    }))
+  );
 
   const [cashierNewItemInput, setCashierNewItemInput] = useState<string>('');
 

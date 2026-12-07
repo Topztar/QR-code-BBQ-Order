@@ -12,7 +12,7 @@ import {
   validateReservationPayload,
   validateReservationCapacityAndHoarding,
 } from '../validators';
-import { invalidatePublicBootstrapCache } from './bootstrap';
+import { invalidateTablesOnlyCache } from './bootstrap';
 import { verifyStaffToken } from '../auth';
 
 type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
@@ -42,8 +42,15 @@ const SAFE_TABLE_ID_REGEX = /^[a-zA-Z0-9_-]{1,32}$/;
 let cachedTablesData: { data: any; timestamp: number } | null = null;
 const TABLES_CACHE_TTL_MS = 10 * 1000;
 
+let cachedReservationsData: { data: any[]; dateStr: string; timestamp: number } | null = null;
+const RESERVATIONS_CACHE_TTL_MS = 30 * 1000;
+
 export function invalidateTablesCache() {
   cachedTablesData = null;
+}
+
+export function invalidateReservationsCache() {
+  cachedReservationsData = null;
 }
 
 /**
@@ -275,17 +282,28 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
   });
 
   // 5. Get Reservations (Staff Protected)
-  get('/reservations', requireStaffAuth, async (_req, res) => {
+  get('/reservations', requireStaffAuth, async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      const nowMs = Date.now();
+      const wantsFresh = req.query.fresh === '1' || req.query.fresh === 'true';
       // ⚡ 修正：強制使用台灣時區取得今日日期查詢
-      const todayStr = getTaiwanDateString();
+      const todayStr = getTaiwanDateString(nowMs);
+      if (
+        !wantsFresh &&
+        cachedReservationsData &&
+        cachedReservationsData.dateStr === todayStr &&
+        nowMs - cachedReservationsData.timestamp < RESERVATIONS_CACHE_TTL_MS
+      ) {
+        return res.json(cachedReservationsData.data);
+      }
       const snapshot = await db.collection('reservations')
         .select('id', 'customerName', 'phone', 'guestCount', 'tableNumber', 'date', 'time', 'status', 'notes', 'createdAt', 'seatedAt', 'reservationNo')
         .where('date', '>=', todayStr)
         .limit(100)
         .get();
       const reservations = snapshot.docs.map(doc => doc.data());
+      cachedReservationsData = { data: reservations, dateStr: todayStr, timestamp: nowMs };
       res.json(reservations);
     } catch (error) {
       console.error('Error fetching reservations:', error);
@@ -301,8 +319,7 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
     const data = validated.data;
     try {
       await db.collection('tables').doc(data.id).set(data);
-      invalidateTablesCache();
-      invalidatePublicBootstrapCache();
+      invalidateTablesOnlyCache();
       res.status(201).json(data);
     } catch (error) {
       sendErrorResponse(res, error);
@@ -329,8 +346,8 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
         updates.preservedSource = null;
       }
       await db.collection('tables').doc(id).update(updates);
-      invalidateTablesCache();
-      invalidatePublicBootstrapCache();
+      invalidateTablesOnlyCache();
+      invalidateReservationsCache();
       res.json({ success: true });
     } catch (error) {
       sendErrorResponse(res, error);
@@ -344,8 +361,8 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
     }
     try {
       await db.collection('tables').doc(id).delete();
-      invalidateTablesCache();
-      invalidatePublicBootstrapCache();
+      invalidateTablesOnlyCache();
+      invalidateReservationsCache();
       res.json({ success: true });
     } catch (error) {
       sendErrorResponse(res, error);
@@ -525,8 +542,8 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
       });
 
       // ⚡ 快取即時失效
-      invalidateTablesCache();
-      invalidatePublicBootstrapCache();
+      invalidateTablesOnlyCache();
+      invalidateReservationsCache();
 
       res.status(201).json(newReservation);
     } catch (error: any) {
@@ -721,8 +738,8 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
         }
       });
 
-      invalidateTablesCache();
-      invalidatePublicBootstrapCache();
+      invalidateTablesOnlyCache();
+      invalidateReservationsCache();
       return res.json(wasCancelled ? { success: true, message: 'Reservation cancelled and deleted' } : { success: true });
     } catch (error: any) {
       if (error instanceof Error && error.message.startsWith('NOT_FOUND:')) {
@@ -763,8 +780,8 @@ export function registerTablesRoutes(app: express.Application, ctx: RouteContext
           transaction.delete(resRef);
         }
       });
-      invalidateTablesCache();
-      invalidatePublicBootstrapCache();
+      invalidateTablesOnlyCache();
+      invalidateReservationsCache();
       res.json({ success: true });
     } catch (error) {
       sendErrorResponse(res, error);

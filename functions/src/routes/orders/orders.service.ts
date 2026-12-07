@@ -14,12 +14,13 @@ import {
   getTaipeiTimeComponents,
   type OrderStatus,
 } from '@sabay/shared';
-import { invalidatePublicBootstrapCache } from '../bootstrap';
+import { invalidatePublicBootstrapCache, invalidateTablesOnlyCache } from '../bootstrap';
+import { invalidateReservationsCache } from '../tables';
 import { resolveOrderDocInTransaction } from './orders.repository';
 
 export { computeDishDeductions };
 
-const LEASE_DURATION_MS = 45 * 1000;
+const LEASE_DURATION_MS = 75 * 1000;
 
 async function readDocsInTransaction(
   t: FirebaseFirestore.Transaction,
@@ -283,7 +284,7 @@ export async function submitOrderTransaction(
   });
 
   if (tableMutated) {
-    invalidatePublicBootstrapCache();
+    invalidateTablesOnlyCache();
   }
 
   return result;
@@ -579,7 +580,10 @@ export async function checkoutOrderTransaction(
   });
 
   if (tableReleased || reservationsMutated) {
-    invalidatePublicBootstrapCache();
+    invalidateTablesOnlyCache();
+  }
+  if (reservationsMutated) {
+    invalidateReservationsCache();
   }
 
   return { resolvedStatus };
@@ -762,7 +766,10 @@ export async function bulkCheckoutTransaction(
   });
 
   if (tablesMutated || reservationsMutated) {
-    invalidatePublicBootstrapCache();
+    invalidateTablesOnlyCache();
+  }
+  if (reservationsMutated) {
+    invalidateReservationsCache();
   }
 
   return { resolvedOrderStatuses };

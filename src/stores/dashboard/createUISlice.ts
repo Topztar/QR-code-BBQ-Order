@@ -31,9 +31,6 @@ export const createUISlice: StateCreator<
   editingResObj: null,
   setEditingResObj: (val) => set({ editingResObj: val }),
 
-  quickRestockItem: null,
-  setQuickRestockItem: (val) => set({ quickRestockItem: val }),
-
   adjustPointsModal: null,
   setAdjustPointsModal: (val) => set({ adjustPointsModal: val }),
 

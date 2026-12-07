@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Lock, Unlock, Check, QrCode, Edit, Trash2 } from 'lucide-react';
 import { TableConfig } from '../../../types';
 import { useDashboardStore } from '../../../stores/dashboard/useDashboardStore';
+import { useShallow } from 'zustand/react/shallow';
 
 export interface CashierFloorPlanProps {
   tables: TableConfig[];
@@ -47,7 +48,14 @@ export const CashierFloorPlan: React.FC<CashierFloorPlanProps> = ({
   const {
     setIsTableFormOpen, setEditingTableObj,
     tableToDeleteId, setTableToDeleteId
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      setIsTableFormOpen: s.setIsTableFormOpen,
+      setEditingTableObj: s.setEditingTableObj,
+      tableToDeleteId: s.tableToDeleteId,
+      setTableToDeleteId: s.setTableToDeleteId,
+    }))
+  );
 
   const [preservedDrafts, setPreservedDrafts] = useState<Record<string, string>>({});
   const preservedTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
