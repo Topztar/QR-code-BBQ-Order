@@ -43,7 +43,7 @@ describe('Printer Integration and Cash Drawer Trigger', () => {
         removeAllListeners: vi.fn()
       };
       
-      mockSocket.connect.mockImplementation((port, ip) => {
+      mockSocket.connect.mockImplementation((_port, _ip) => {
          const onConnect = mockSocket.on.mock.calls.find(call => call[0] === 'connect');
          if (onConnect) onConnect[1]();
       });
@@ -118,7 +118,7 @@ describe('Printer Integration and Cash Drawer Trigger', () => {
         removeAllListeners: vi.fn()
       };
       
-      mockSocket.connect.mockImplementation((port: any, ip: any) => {
+      mockSocket.connect.mockImplementation((_port: any, _ip: any) => {
          const onConnect = mockSocket.on.mock.calls.find((call: any) => call[0] === 'connect');
          if (onConnect) onConnect[1]();
       });
@@ -153,7 +153,7 @@ describe('Printer Integration and Cash Drawer Trigger', () => {
         removeAllListeners: vi.fn()
       };
       
-      mockSocket.connect.mockImplementation((port, ip) => {
+      mockSocket.connect.mockImplementation((_port, _ip) => {
          const onConnect = mockSocket.on.mock.calls.find(call => call[0] === 'connect');
          if (onConnect) onConnect[1]();
       });

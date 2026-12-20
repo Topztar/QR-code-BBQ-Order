@@ -22,7 +22,7 @@ if (typeof window !== 'undefined') {
         timestamp: new Date().toISOString(),
         error_details: event.message || 'Chunk load failed'
       }));
-    } catch (e) {
+    } catch (_e) {
       // Ignore stringify errors in telemetry
     }
 

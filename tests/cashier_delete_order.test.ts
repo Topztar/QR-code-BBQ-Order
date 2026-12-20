@@ -74,14 +74,14 @@ describe('Cashier Order Deletion Integration & Anti-Regression Suite', () => {
 
     // Test 404 on non-existent order
     let status404 = 200;
-    let json404: any = null;
+    let _json404: any = null;
     const req404: any = {
       params: { id: 'ORD-NON-EXISTENT' },
       body: {}
     };
     const res404: any = {
       status(s: number) { status404 = s; return this; },
-      json(data: any) { json404 = data; return this; }
+      json(data: any) { _json404 = data; return this; }
     };
 
     await handler(req404, res404);

@@ -233,7 +233,7 @@ export const reconcileDailySoldOut = onSchedule(
     timeZone: 'Asia/Taipei',
     region: 'asia-east1',
   },
-  async (event) => {
+  async (_event) => {
     try {
       const todayStr = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Taipei',
@@ -283,7 +283,7 @@ export const autoDeleteExpiredIdempotencyKeys = onSchedule(
     timeZone: 'Asia/Taipei',
     region: 'asia-east1',
   },
-  async (event) => {
+  async (_event) => {
     try {
       const now = new Date();
       let totalDeleted = 0;

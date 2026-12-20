@@ -60,7 +60,7 @@ const CustomerHeaderBase: React.FC<CustomerHeaderProps> = ({
   isCurrentSlotReservableOnly,
   isHasReservation,
   operatingHours = [],
-  isOpen = true,
+  isOpen: _isOpen = true,
   servicePaused = false,
   isSimplifiedMode,
   setIsSimplifiedMode,

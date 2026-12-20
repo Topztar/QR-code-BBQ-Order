@@ -1,7 +1,12 @@
 import { maskPreservedForPublic } from '@sabay/shared';
 import { sanitizeString } from '../../validators';
 import { verifyStaffToken } from '../../auth';
-import { invalidateTablesOnlyCache } from '../bootstrap';
+import {
+  cachedTablesData,
+  setCachedTablesData,
+  invalidateTablesCache,
+  invalidateTablesOnlyCache,
+} from '../../helpers';
 import { invalidateReservationsCache } from './reservations.routes';
 import {
   SAFE_TABLE_ID_REGEX,
@@ -10,12 +15,8 @@ import {
   type TablesRouteContext,
 } from './tables.validator';
 
-let cachedTablesData: { data: any; timestamp: number } | null = null;
+export { invalidateTablesCache };
 const TABLES_CACHE_TTL_MS = 10 * 1000;
-
-export function invalidateTablesCache() {
-  cachedTablesData = null;
-}
 
 export function registerTableCrudRoutes(
   helpers: { get: RouteRegister; post: RouteRegister; put: RouteRegister; del: RouteRegister },
@@ -74,7 +75,7 @@ export function registerTableCrudRoutes(
         return tb;
       });
 
-      cachedTablesData = { data: tables, timestamp: nowMs };
+      setCachedTablesData({ data: tables, timestamp: nowMs });
       res.json(formatForCaller(tables));
     } catch (error) {
       console.error('Error fetching tables:', error);

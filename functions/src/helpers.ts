@@ -19,10 +19,24 @@ import { Bucket } from '@google-cloud/storage';
 // ============================================================
 // 🗄️ 記憶體快取 (Module-level cache，隨 Cloud Function 實例存活)
 // ============================================================
+export interface BootstrapCacheEntry {
+  payload: any;
+  etag: string;
+  timestamp: number;
+  isOpen: boolean;
+  isRestDay: boolean;
+  isReservableOnlyNow: boolean;
+  nextTransitionAtMs: number | null;
+}
+
 export let cachedMenu: { data: any; timestamp: number } | null = null;
 export let cachedCategories: { data: any; timestamp: number } | null = null;
 export let cachedSettings: { data: any; timestamp: number } | null = null;
 export let cachedServicePause: { data: any; timestamp: number } | null = null;
+export let cachedTablesData: { data: any; timestamp: number } | null = null;
+export let cachedPublicBootstrap: BootstrapCacheEntry | null = null;
+export let cachedStaffBootstrap: BootstrapCacheEntry | null = null;
+export let cachedStoreStatusMenu: { docs: any[]; timestamp: number } | null = null;
 let cachedNotificationSettings: { data: any; timestamp: number } | null = null;
 export const CACHE_TTL_MS = 60 * 1000; // 60 秒
 
@@ -30,7 +44,40 @@ export function setCachedMenu(val: { data: any; timestamp: number } | null) { ca
 export function setCachedCategories(val: { data: any; timestamp: number } | null) { cachedCategories = val; }
 export function setCachedSettings(val: { data: any; timestamp: number } | null) { cachedSettings = val; }
 export function setCachedServicePause(val: { data: any; timestamp: number } | null) { cachedServicePause = val; }
+export function setCachedTablesData(val: { data: any; timestamp: number } | null) { cachedTablesData = val; }
+export function setCachedPublicBootstrap(val: BootstrapCacheEntry | null) { cachedPublicBootstrap = val; }
+export function setCachedStaffBootstrap(val: BootstrapCacheEntry | null) { cachedStaffBootstrap = val; }
+export function setCachedStoreStatusMenu(val: { docs: any[]; timestamp: number } | null) { cachedStoreStatusMenu = val; }
 export function setCachedNotificationSettings(val: { data: any; timestamp: number } | null) { cachedNotificationSettings = val; }
+
+export function invalidateTablesCache() {
+  cachedTablesData = null;
+}
+
+/**
+ * ⚡ 僅清除桌位相關快取 (保留 60s 溫熱的菜單、分類、系統設定快取)
+ * 供內用下單、結帳等高頻桌位狀態異動調用，避免每次下單都重讀 104 筆菜單 + 10 筆分類
+ */
+export function invalidateTablesOnlyCache() {
+  cachedPublicBootstrap = null;
+  cachedStaffBootstrap = null;
+  invalidateTablesCache();
+}
+
+/**
+ * ⚡ 主動清除公開與管理員 Bootstrap 快取
+ * 當管理員新增/修改/刪除菜單品項、分類、桌位或營業設定時調用
+ */
+export function invalidatePublicBootstrapCache() {
+  cachedPublicBootstrap = null;
+  cachedStaffBootstrap = null;
+  cachedStoreStatusMenu = null;
+  setCachedMenu(null);
+  setCachedCategories(null);
+  setCachedSettings(null);
+  setCachedServicePause(null);
+  invalidateTablesCache();
+}
 
 // ============================================================
 // 🔧 getCachedSettings — 60 秒 TTL 快取系統設定
@@ -137,6 +184,66 @@ export async function sendToNetworkPrinter(
       isSettled = true;
       cleanup();
       resolve({ success: false, log: `Socket 連線例外: ${err.message}` });
+    }
+  });
+}
+
+// ============================================================
+// 🖨️ probePrinterTcpReachability — 測試網路出單機 TCP 連線可達性 (Port 9100)
+// ============================================================
+export interface PrinterTcpProbeResult {
+  reachable: boolean;
+  ip: string;
+  port: number;
+  simulated: false;
+  error?: string;
+  timestamp: string;
+}
+
+export function probePrinterTcpReachability(
+  ip: string,
+  port: number = PRINTER_CONSTANTS.DEFAULT_PORT,
+  timeoutMs: number = PRINTER_CONSTANTS.CONNECTION_TIMEOUT_MS
+): Promise<PrinterTcpProbeResult> {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let completed = false;
+
+    socket.setTimeout(timeoutMs);
+
+    const cleanUp = () => {
+      socket.removeAllListeners();
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    };
+
+    const finish = (reachable: boolean, error?: string) => {
+      if (completed) return;
+      completed = true;
+      cleanUp();
+      const payload: PrinterTcpProbeResult = {
+        reachable,
+        ip,
+        port,
+        simulated: false,
+        timestamp: new Date().toISOString(),
+      };
+      if (error !== undefined) {
+        payload.error = error;
+      }
+      resolve(payload);
+    };
+
+    socket.on('connect', () => finish(true));
+    socket.on('error', (err) => finish(false, err.message));
+    socket.on('timeout', () => finish(false, 'Network connection timeout (ETIMEDOUT) - Socket destroyed'));
+    socket.on('close', () => cleanUp());
+
+    try {
+      socket.connect(port, ip);
+    } catch (err: any) {
+      finish(false, err?.message || 'Failed to initiate TCP connection');
     }
   });
 }

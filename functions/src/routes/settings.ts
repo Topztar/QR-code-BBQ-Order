@@ -38,7 +38,6 @@ export function registerSettingsRoutes(app: express.Application, ctx: RouteConte
   const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
   const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
   const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
-  const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
 
   // ⚡ /settings/public — 公開設定聚合端點 (10分鐘 CDN 邊緣快取，0 Function 喚醒成本)
   get('/settings/public', async (_req, res) => {

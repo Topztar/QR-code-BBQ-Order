@@ -95,3 +95,21 @@ class SafeStorage implements Storage {
 
 export const safeStorage = new SafeStorage('localStorage');
 export const safeSessionStorage = new SafeStorage('sessionStorage');
+
+export function clearStaffSessionTokens(): void {
+  try {
+    localStorage.removeItem('sabay_jwt_token');
+    localStorage.removeItem('sabay-staff-auth');
+    localStorage.removeItem('staff_token');
+    localStorage.removeItem('sabay-staff-active-tab');
+    localStorage.removeItem('sabay-staff-subtab');
+    sessionStorage.removeItem('staff_token');
+    sessionStorage.removeItem('sabay_jwt_token');
+    sessionStorage.removeItem('sabay-staff-auth');
+    sessionStorage.removeItem('sabay-staff-active-tab');
+    sessionStorage.removeItem('sabay-staff-subtab');
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('sabay_auth_changed', { detail: { isAuthenticated: false } }));
+  }
+}

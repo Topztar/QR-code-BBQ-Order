@@ -13,16 +13,16 @@ describe('Concurrent Checkout Regression (M-D01)', () => {
       const mockCheckoutRef = { id: 'chk-abc' };
 
       const tx = {
-        get: async (ref: any) => {
+        get: async (_ref: any) => {
           return {
             exists: true,
             data: () => ({ isPaid: initialIsPaid, total: 1000 })
           };
         },
-        update: (ref: any, data: any) => {
+        update: (_ref: any, _data: any) => {
           orderUpdateCommitted = true;
         },
-        set: (ref: any, data: any) => {
+        set: (_ref: any, _data: any) => {
           newCheckoutDocCreated = true;
         }
       };

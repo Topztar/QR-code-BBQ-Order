@@ -19,7 +19,7 @@ export const KdsMergedView: React.FC<KdsMergedViewProps> = React.memo(({
   currentLang,
   t,
   getElapsedTime,
-  operatingHours = [],
+  operatingHours: _operatingHours = [],
   setQuickViewOrder,
 }) => {
   return (

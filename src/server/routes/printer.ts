@@ -1,6 +1,6 @@
 import express from 'express';
-import net from 'net';
 import { PRINTER_CONSTANTS } from '@sabay/shared';
+import { probePrinterTcpReachability } from '../../../functions/src/helpers';
 import {
   triggerRealCashDrawer,
   printKitchenTicket,
@@ -70,7 +70,7 @@ export function registerPrinterRoutes(app: express.Express, ctx: PrinterRouteCon
   });
 
   // Get active network ping test of the printer IP
-  app.get('/api/printer/ping', (req, res) => {
+  app.get('/api/printer/ping', async (req, res) => {
     const ip = (req.query.ip as string) || ctx.getLivePrinterIp();
     const isMock = req.query.simulate === 'true' || ip.toLowerCase().includes('mock') || ip.toLowerCase().includes('simulate');
 
@@ -84,82 +84,8 @@ export function registerPrinterRoutes(app: express.Express, ctx: PrinterRouteCon
       });
     }
 
-    // Real TCP connect check to probe printer availability on raw print port
-    const socket = new net.Socket();
-    let completed = false;
-    socket.setTimeout(PRINTER_CONSTANTS.CONNECTION_TIMEOUT_MS);
-
-    const cleanUp = () => {
-      socket.removeAllListeners();
-      if (!socket.destroyed) {
-        socket.destroy();
-      }
-    };
-
-    socket.on('connect', () => {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: true,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          timestamp: new Date().toISOString()
-        });
-      }
-    });
-
-    socket.on('error', (err) => {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: false,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          error: err.message,
-          timestamp: new Date().toISOString()
-        });
-      }
-    });
-
-    socket.on('timeout', () => {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: false,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          error: 'Network connection timeout (ETIMEDOUT) - Socket destroyed',
-          timestamp: new Date().toISOString()
-        });
-      }
-    });
-
-    socket.on('close', () => {
-      cleanUp();
-    });
-
-    try {
-      socket.connect(PRINTER_CONSTANTS.DEFAULT_PORT, ip);
-    } catch (err: any) {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: false,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          error: err?.message || 'Failed to initiate connect',
-          timestamp: new Date().toISOString()
-        });
-      }
-    }
+    const result = await probePrinterTcpReachability(ip);
+    res.json(result);
   });
 
   // Update printer IP configuration

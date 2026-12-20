@@ -159,7 +159,7 @@ export function registerMembersRoutes(app: express.Application, ctx: any) {
   post('/members/:email/deduct', requireStaffAuth, async (req: express.Request, res: express.Response) => {
     try {
       const email = decodeURIComponent(String(req.params.email)).trim().toLowerCase();
-      const { amount, orderId } = req.body;
+      const { amount, orderId: _orderId } = req.body;
       const amtNum = parseInt(amount, 10);
 
       if (isNaN(amtNum) || amtNum <= 0) {

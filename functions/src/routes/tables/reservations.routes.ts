@@ -11,7 +11,7 @@ import {
   validateReservationCapacityAndHoarding,
 } from '../../validators';
 import { verifyStaffToken } from '../../auth';
-import { invalidateTablesOnlyCache } from '../bootstrap';
+import { invalidateTablesOnlyCache } from '../../helpers';
 import {
   ACTIVE_VERIFY_STATUSES,
   VALID_RESERVATION_STATUSES,

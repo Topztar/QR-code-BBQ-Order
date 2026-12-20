@@ -65,7 +65,7 @@ describe('Order Audit Fixes Tests', () => {
 
     registerOrdersRoutes(testApp, {
       getLiveOrders: () => mockOrders,
-      setLiveOrders: (o: any[]) => {},
+      setLiveOrders: (_o: any[]) => {},
       getLiveTables: () => [],
       getLiveMenu: () => [{ id: 'dish-1', price: 100 }, { id: 'dish-2', price: 200 }] as any,
       getLiveReservations: () => [],
@@ -106,10 +106,10 @@ describe('Order Audit Fixes Tests', () => {
     expect(cancelJson.error).toContain('已結帳或已取消');
 
     // 3. Pending order should succeed and recompute subtotal
-    let pendStatus = 0;
+    let _pendStatus = 0;
     let pendJson: any = null;
     const resPend: any = {
-      status(s: number) { pendStatus = s; return this; },
+      status(s: number) { _pendStatus = s; return this; },
       json(d: any) { pendJson = d; return this; }
     };
     itemsLayer.route.stack[0].handle({ params: { id: 'ord-pending' }, body: { items: [{ menuItemId: 'dish-2', price: 200, qty: 2 }] } }, resPend);

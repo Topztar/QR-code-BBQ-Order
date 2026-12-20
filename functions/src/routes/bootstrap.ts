@@ -1,5 +1,5 @@
 import express from 'express';
-import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents, isMenuItemAvailable } from '@sabay/shared';
+import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents, isMenuItemAvailable, maskPreservedForPublic } from '@sabay/shared';
 import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
@@ -8,16 +8,25 @@ import {
   evaluateStoreScheduleFromData,
   cachedMenu,
   cachedCategories,
+  cachedPublicBootstrap,
+  cachedStaffBootstrap,
+  cachedStoreStatusMenu,
   CACHE_TTL_MS,
   setCachedMenu,
   setCachedCategories,
+  setCachedPublicBootstrap,
+  setCachedStaffBootstrap,
+  setCachedStoreStatusMenu,
   sanitizePublicImageUrl,
   createGetCachedSettings,
   setCachedSettings,
-  setCachedServicePause,
+  invalidatePublicBootstrapCache,
+  invalidateTablesOnlyCache,
+  type BootstrapCacheEntry,
 } from '../helpers';
 import { verifyStaffToken } from '../auth';
-import { invalidateTablesCache, maskPreservedForPublic } from './tables';
+
+export { invalidatePublicBootstrapCache, invalidateTablesOnlyCache };
 
 // ============================================================
 // BOOTSTRAP 路由模組
@@ -33,19 +42,6 @@ export interface RouteContext {
   sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
 }
 
-interface BootstrapCacheEntry {
-  payload: any;
-  etag: string;
-  timestamp: number;
-  isOpen: boolean;
-  isRestDay: boolean;
-  isReservableOnlyNow: boolean;
-  nextTransitionAtMs: number | null;
-}
-
-let cachedPublicBootstrap: BootstrapCacheEntry | null = null;
-let cachedStaffBootstrap: BootstrapCacheEntry | null = null;
-let cachedStoreStatusMenu: { docs: any[]; timestamp: number } | null = null;
 const BOOTSTRAP_CACHE_TTL_MS = 180 * 1000; // 3 minutes in-memory TTL to eliminate read storms
 const STAFF_BOOTSTRAP_CACHE_TTL_MS = 45 * 1000; // 45 seconds in-memory TTL for staff management portal
 export const STORE_STATUS_CACHE_TTL_MS = 15 * 1000; // 15 seconds in-memory TTL to eliminate /api/store-status read storms
@@ -94,42 +90,12 @@ function syncCachedBootstrapSchedule(entry: BootstrapCacheEntry, nowMs: number):
   return entry;
 }
 
-/**
- * ⚡ 主動清除公開與管理員 Bootstrap 快取
- * 當管理員新增/修改/刪除菜單品項、分類、桌位或營業設定時調用
- */
-export function invalidatePublicBootstrapCache() {
-  cachedPublicBootstrap = null;
-  cachedStaffBootstrap = null;
-  cachedStoreStatusMenu = null;
-  setCachedMenu(null);
-  setCachedCategories(null);
-  setCachedSettings(null);
-  setCachedServicePause(null);
-  invalidateTablesCache();
-}
-
-/**
- * ⚡ 僅清除桌位相關快取 (保留 60s 溫熱的菜單、分類、系統設定快取)
- * 供內用下單、結帳等高頻桌位狀態異動調用，避免每次下單都重讀 104 筆菜單 + 10 筆分類
- */
-export function invalidateTablesOnlyCache() {
-  cachedPublicBootstrap = null;
-  cachedStaffBootstrap = null;
-  invalidateTablesCache();
-}
-
 export function registerBootstrapRoutes(app: express.Application, ctx: RouteContext) {
-  const { db, storageBucket, requireStaffAuth, createRateLimiter, sendErrorResponse } = ctx;
-  const _storageBucket = storageBucket; // alias for unused var
-  const _createRateLimiter = createRateLimiter; // alias for unused var
+  const { db, sendErrorResponse } = ctx;
   const getCachedSettings = createGetCachedSettings(db);
 
   // 雙路徑路由包裝器
   const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
-  const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
-  const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
-  const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
 
   get('/bootstrap', async (req, res) => {
     try {
@@ -380,9 +346,9 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
       };
 
       if (!isStaffRequest) {
-        cachedPublicBootstrap = cacheEntry;
+        setCachedPublicBootstrap(cacheEntry);
       } else {
-        cachedStaffBootstrap = cacheEntry;
+        setCachedStaffBootstrap(cacheEntry);
       }
 
       res.setHeader('ETag', etag);
@@ -448,7 +414,7 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
           .get()
           .then(snap => {
             const rawDocs = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
-            cachedStoreStatusMenu = { docs: rawDocs, timestamp: nowMs };
+            setCachedStoreStatusMenu({ docs: rawDocs, timestamp: nowMs });
             return rawDocs;
           });
       }

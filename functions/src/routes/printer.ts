@@ -2,9 +2,14 @@ import { PRINTER_CONSTANTS } from '@sabay/shared';
 import express from 'express';
 import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
-import * as net from 'net';
 import { hashPin, invalidateAuthCache, safeConstantTimeEqual, getOrMigrateStaffPinHash } from '../auth';
-import { createGetCachedSettings, sendToNetworkPrinter, createHandleSavePrinterIp, createHandleSavePrinterSettings } from '../helpers';
+import {
+  createGetCachedSettings,
+  sendToNetworkPrinter,
+  probePrinterTcpReachability,
+  createHandleSavePrinterIp,
+  createHandleSavePrinterSettings,
+} from '../helpers';
 
 
 // ============================================================
@@ -238,82 +243,8 @@ get('/printer/ping', async (req, res) => {
     }
 
     // Probe hardware availability on port 9100
-    const socket = new net.Socket();
-    let completed = false;
-
-    socket.setTimeout(PRINTER_CONSTANTS.CONNECTION_TIMEOUT_MS);
-
-    const cleanUp = () => {
-      socket.removeAllListeners();
-      if (!socket.destroyed) {
-        socket.destroy();
-      }
-    };
-
-    socket.on('connect', () => {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: true,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          timestamp: new Date().toISOString()
-        });
-      }
-    });
-
-    socket.on('error', (err) => {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: false,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          error: err.message,
-          timestamp: new Date().toISOString()
-        });
-      }
-    });
-
-    socket.on('timeout', () => {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: false,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          error: 'Network connection timeout (ETIMEDOUT) - Socket destroyed',
-          timestamp: new Date().toISOString()
-        });
-      }
-    });
-
-    socket.on('close', () => {
-      cleanUp();
-    });
-
-    try {
-      socket.connect(PRINTER_CONSTANTS.DEFAULT_PORT, ip);
-    } catch (err: any) {
-      if (!completed) {
-        completed = true;
-        cleanUp();
-        res.json({
-          reachable: false,
-          ip,
-          port: PRINTER_CONSTANTS.DEFAULT_PORT,
-          simulated: false,
-          error: err?.message || 'Failed to initiate TCP connection',
-          timestamp: new Date().toISOString()
-        });
-      }
-    }
+    const result = await probePrinterTcpReachability(ip);
+    res.json(result);
   } catch (error) {
     sendErrorResponse(res, error);
   }
