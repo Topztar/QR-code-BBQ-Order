@@ -2,7 +2,7 @@ import React from 'react';
 import { Language, PaidModDetails } from '../../../types';
 import { getLocalizedText } from '../../../utils/i18n';
 import { useModalEscape } from '../../../hooks/useModalEscape';
-import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 export interface PaidOrderModificationModalProps {
   paidModDetails: PaidModDetails | null;
@@ -29,8 +29,6 @@ export const PaidOrderModificationModal: React.FC<PaidOrderModificationModalProp
   modPin,
   setModPin,
 }) => {
-  if (!paidModDetails) return null;
-
   const isDirty = modReason !== '' || modNotes !== '' || modPin !== '';
 
   const handleSafeClose = () => {
@@ -45,8 +43,10 @@ export const PaidOrderModificationModal: React.FC<PaidOrderModificationModalProp
 
   useModalEscape(!!paidModDetails, onClose, isDirty);
 
+  if (!paidModDetails) return null;
+
   return (
-    <ManagerModalErrorBoundary onClose={onClose}>
+    <ModalErrorBoundary onClose={onClose}>
       <div 
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/95 backdrop-blur-md z-[60] flex items-center justify-center p-4" 
@@ -161,6 +161,6 @@ export const PaidOrderModificationModal: React.FC<PaidOrderModificationModalProp
         </div>
         </div>
       </div>
-    </ManagerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

@@ -3,9 +3,11 @@ import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import {
   VALID_ORDER_STATUSES,
+  PUBLIC_ORDER_SOURCES,
   isTakeoutTable,
   validateTakeoutPickupTime,
   type OrderStatus,
+  type PublicOrderSource,
 } from '@sabay/shared';
 import { isStoreOpenFromData, createGetCachedSettings } from '../helpers';
 import { hashPin, safeConstantTimeEqual, verifyStaffToken } from '../auth';
@@ -144,7 +146,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
   });
 
   // 6. Submit Order
-  const PUBLIC_ORDER_SOURCES = new Set(['direct', 'google_business', 'qr', 'online_order']);
+  const PUBLIC_ORDER_SOURCE_SET = new Set<string>(PUBLIC_ORDER_SOURCES);
   const ACTIVE_RESERVATION_STATUSES = new Set(['pending', 'confirmed', 'upcoming', 'seated']);
 
   post('/orders', requireAppCheck, orderRateLimiter, async (req, res) => {
@@ -171,7 +173,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
         if (orderData.source === 'pos') {
           return res.status(403).json({ error: '未授權存取：POS 訂單來源僅限已授權員工使用' });
         }
-        if (!PUBLIC_ORDER_SOURCES.has(orderData.source)) {
+        if (!PUBLIC_ORDER_SOURCE_SET.has(orderData.source as PublicOrderSource)) {
           orderData.source = 'direct';
         }
       }

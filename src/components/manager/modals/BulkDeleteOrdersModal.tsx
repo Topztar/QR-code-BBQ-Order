@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, Download, Trash2 } from 'lucide-react';
 import { useModalEscape } from '../../../hooks/useModalEscape';
-import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 export interface BulkDeleteOrdersModalProps {
   isOpen: boolean;
@@ -49,7 +49,7 @@ export const BulkDeleteOrdersModal: React.FC<BulkDeleteOrdersModalProps> = ({
   };
 
   return (
-    <ManagerModalErrorBoundary onClose={handleClose}>
+    <ModalErrorBoundary onClose={handleClose}>
       <div 
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 text-left"
@@ -147,6 +147,6 @@ export const BulkDeleteOrdersModal: React.FC<BulkDeleteOrdersModalProps> = ({
         </div>
         </div>
       </div>
-    </ManagerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

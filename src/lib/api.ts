@@ -1,6 +1,7 @@
 import { getToken } from 'firebase/app-check';
 import { appCheck } from './firebase';
 import { safeStorage, safeSessionStorage } from './safeStorage';
+import { sessionAuth } from './sessionAuth';
 
 let _cachedAppCheckToken: string | null = null;
 let _appCheckTokenExpiry: number = 0;
@@ -74,13 +75,7 @@ export const apiFetch = async (url: string, options: any = {}) => {
     // 🛡️ 區分 401 (認證失效) 與 403 (權限不足/規則拒絕)
     if (response.status === 401) {
       // 401 Unauthorized: 憑證已過期或失效，徹底清除所有快取並派發登出事件
-      try {
-        safeStorage.removeItem('sabay_jwt_token');
-        safeStorage.removeItem('sabay-staff-auth');
-        safeSessionStorage.removeItem('staff_token');
-        safeSessionStorage.removeItem('sabay_jwt_token');
-        safeSessionStorage.removeItem('sabay-staff-auth');
-      } catch {}
+      sessionAuth.clear();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('sabay_auth_expired', { detail: { url, status: 401 } }));
       }

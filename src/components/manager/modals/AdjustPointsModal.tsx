@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Coins } from 'lucide-react';
 import { getMaskedEmail as defaultGetMaskedEmail } from '../ManagerDashboardUtils';
 import { useModalEscape } from '../../../hooks/useModalEscape';
-import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 export interface AdjustPointsModalConfig {
   isOpen: boolean;
@@ -73,7 +73,7 @@ export const AdjustPointsModal: React.FC<AdjustPointsModalProps> = ({
   };
 
   return (
-    <ManagerModalErrorBoundary onClose={onClose}>
+    <ModalErrorBoundary onClose={onClose}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10000] flex items-center justify-center p-4 text-xs font-sans animate-fadeIn"
@@ -190,6 +190,6 @@ export const AdjustPointsModal: React.FC<AdjustPointsModalProps> = ({
         </div>
         </div>
       </div>
-    </ManagerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

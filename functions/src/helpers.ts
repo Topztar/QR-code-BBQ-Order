@@ -23,7 +23,7 @@ export let cachedMenu: { data: any; timestamp: number } | null = null;
 export let cachedCategories: { data: any; timestamp: number } | null = null;
 export let cachedSettings: { data: any; timestamp: number } | null = null;
 export let cachedServicePause: { data: any; timestamp: number } | null = null;
-export let cachedNotificationSettings: { data: any; timestamp: number } | null = null;
+let cachedNotificationSettings: { data: any; timestamp: number } | null = null;
 export const CACHE_TTL_MS = 60 * 1000; // 60 秒
 
 export function setCachedMenu(val: { data: any; timestamp: number } | null) { cachedMenu = val; }
@@ -254,7 +254,7 @@ export function processMenuItemSoldOut(item: any, now: Date): any {
 // ============================================================
 // 🔍 extractStoragePathFromUrl — 從 Firebase Storage 公開 URL 解析檔案路徑
 // ============================================================
-export function extractStoragePathFromUrl(imageUrl: string | undefined, expectedBucketName?: string): string | null {
+function extractStoragePathFromUrl(imageUrl: string | undefined, expectedBucketName?: string): string | null {
   if (!imageUrl || typeof imageUrl !== 'string') return null;
 
   // 1. Firebase Storage HTTP API format: /v0/b/<bucket>/o/<encodedPath>?...
@@ -323,6 +323,37 @@ export async function cleanupStorageImage(imageUrl: string | undefined, storageB
   } catch (err: any) {
     console.warn(`[Storage Cleanup] Note: Failed to delete image (${targetPath}):`, err?.message);
     return false;
+  }
+}
+
+// ============================================================
+// 🗑️ cleanupMenuImages — 統一清理餐點圖片 4 種規格變體 (image, thumbnailUrl, avifUrl, avifThumbnailUrl)
+// - before && !after: 刪除餐點，清理所有舊圖
+// - before && after: 更新餐點，僅當新欄位有傳入 (after[field] !== undefined) 且與舊值不同時清理舊圖
+// ============================================================
+const MENU_IMAGE_VARIANT_FIELDS = ['image', 'thumbnailUrl', 'avifUrl', 'avifThumbnailUrl'] as const;
+
+export async function cleanupMenuImages(
+  before: Record<string, any> | null | undefined,
+  after: Record<string, any> | null | undefined,
+  storageBucket: Bucket | any
+): Promise<void> {
+  if (!before || !storageBucket) return;
+
+  const urlsToClean: string[] = [];
+  for (const field of MENU_IMAGE_VARIANT_FIELDS) {
+    const oldUrl = before[field];
+    if (!oldUrl || typeof oldUrl !== 'string') continue;
+
+    if (!after) {
+      urlsToClean.push(oldUrl);
+    } else if (after[field] !== undefined && oldUrl !== after[field]) {
+      urlsToClean.push(oldUrl);
+    }
+  }
+
+  for (const url of urlsToClean) {
+    await cleanupStorageImage(url, storageBucket);
   }
 }
 

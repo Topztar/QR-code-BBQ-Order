@@ -409,9 +409,43 @@ export function validateCheckoutPayload(body: any): ValidationResult<{
     return { isValid: false, error: '金額不能為負數' };
   }
 
-  const checkoutRecord = body.checkoutRecord && typeof body.checkoutRecord === 'object' 
-    ? body.checkoutRecord 
-    : null;
+  let checkoutRecord: Record<string, any> | null = null;
+  if (body.checkoutRecord && typeof body.checkoutRecord === 'object' && !Array.isArray(body.checkoutRecord)) {
+    const raw = body.checkoutRecord as Record<string, any>;
+    const sanitizedRecord: Record<string, any> = {};
+
+    if (raw.id !== undefined) sanitizedRecord.id = sanitizeString(raw.id, 100);
+    if (raw.orderId !== undefined) sanitizedRecord.orderId = sanitizeString(raw.orderId, 100);
+    if (raw.tableNumber !== undefined) sanitizedRecord.tableNumber = sanitizeString(raw.tableNumber, 100);
+    if (Array.isArray(raw.mergedTableNumbers)) {
+      sanitizedRecord.mergedTableNumbers = raw.mergedTableNumbers
+        .slice(0, 100)
+        .map((t: any) => sanitizeString(t, 50))
+        .filter(Boolean);
+    }
+    if (Array.isArray(raw.mergedOrderIds)) {
+      sanitizedRecord.mergedOrderIds = raw.mergedOrderIds
+        .slice(0, 200)
+        .map((oid: any) => sanitizeString(oid, 100))
+        .filter(Boolean);
+    }
+
+    const numericKeys = ['subtotal', 'discount', 'serviceCharge', 'total', 'amountPaid', 'changeProvided'] as const;
+    for (const key of numericKeys) {
+      if (raw[key] !== undefined && Number.isFinite(Number(raw[key]))) {
+        sanitizedRecord[key] = Number(raw[key]);
+      }
+    }
+
+    if (raw.paymentMethod !== undefined) {
+      sanitizedRecord.paymentMethod = sanitizeString(raw.paymentMethod, 30);
+    }
+    if (raw.checkoutTime !== undefined) {
+      sanitizedRecord.checkoutTime = sanitizeString(raw.checkoutTime, 50);
+    }
+
+    checkoutRecord = sanitizedRecord;
+  }
 
   return {
     isValid: true,

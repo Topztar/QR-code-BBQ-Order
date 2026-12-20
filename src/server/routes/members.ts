@@ -1,5 +1,7 @@
 import express from 'express';
 import { calculateEarnedPoints, POINTS_CONFIG } from '@sabay/shared';
+import { sanitizeString } from '../../../functions/src/validators';
+import { isLocalStaffRequest } from './staff';
 
 export interface MemberRouteContext {
   getLiveMembers: () => any[];
@@ -18,6 +20,59 @@ export function registerMembersRoutes(app: express.Express, ctx: MemberRouteCont
   // GET /api/members — list all members (staff-only view)
   app.get('/api/members', (_req, res) => {
     res.json(getLiveMembers());
+  });
+
+  // POST /api/members — create-if-absent member record (never overwrites existing balance/points)
+  app.post('/api/members', (req, res) => {
+    const authHeader = req?.headers?.authorization;
+    if (authHeader && !isLocalStaffRequest(req)) {
+      return res.status(401).json({ error: '未授權存取：安全憑證無效或已過期' });
+    }
+
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ error: '無效的會員資料格式' });
+    }
+
+    const email = sanitizeString(body.email, 160).toLowerCase();
+    if (!email || !email.includes('@') || email.startsWith('@') || email.endsWith('@')) {
+      return res.status(400).json({ error: '請輸入有效的電子郵箱格式' });
+    }
+    const name = sanitizeString(body.name, 80);
+    if (!name) {
+      return res.status(400).json({ error: '請輸入有效的會員姓名' });
+    }
+    const avatar = body.avatar !== undefined && body.avatar !== null ? sanitizeString(body.avatar, 512) : undefined;
+
+    const rawBalance = body.balance !== undefined && body.balance !== '' ? Number(body.balance) : 0;
+    const rawPoints = body.points !== undefined && body.points !== '' ? Number(body.points) : 0;
+    if (!Number.isFinite(rawBalance) || rawBalance < 0) {
+      return res.status(400).json({ error: '會員儲值金餘額必須為大於或等於零的有效數值' });
+    }
+    if (!Number.isFinite(rawPoints) || rawPoints < 0) {
+      return res.status(400).json({ error: '會員點數必須為大於或等於零的有效數值' });
+    }
+
+    const liveMembers = getLiveMembers();
+    const existing = liveMembers.find(m => m.email && m.email.toLowerCase() === email);
+    if (existing) {
+      return res.status(200).json({ success: true, created: false, member: existing });
+    }
+
+    const now = Date.now();
+    const newMember = {
+      id: Buffer.from(email, 'utf8').toString('base64'),
+      email,
+      name,
+      ...(avatar ? { avatar } : {}),
+      balance: Math.floor(rawBalance),
+      points: Math.floor(rawPoints),
+      createdAt: now,
+      updatedAt: now,
+    };
+    liveMembers.push(newMember);
+    saveStateToDisk();
+    return res.status(201).json({ success: true, created: true, member: newMember });
   });
 
   // GET /api/members/:email — fetch a single member by email

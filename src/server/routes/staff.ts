@@ -12,7 +12,7 @@ export interface StaffRouteContext {
 const MAX_LOCAL_SESSIONS = 12;
 const localStaffSessions = new Map<string, number>(); // token -> expiresAt
 
-export function safeLocalConstantTimeEqual(a: string | undefined | null, b: string | undefined | null): boolean {
+function safeLocalConstantTimeEqual(a: string | undefined | null, b: string | undefined | null): boolean {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) return false;
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
@@ -20,7 +20,7 @@ export function safeLocalConstantTimeEqual(a: string | undefined | null, b: stri
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function registerLocalStaffToken(token: string, ttlMs: number = 8 * 60 * 60 * 1000): void {
+function registerLocalStaffToken(token: string, ttlMs: number = 8 * 60 * 60 * 1000): void {
   const now = Date.now();
   for (const [k, exp] of localStaffSessions.entries()) {
     if (exp <= now) localStaffSessions.delete(k);
@@ -33,7 +33,7 @@ export function registerLocalStaffToken(token: string, ttlMs: number = 8 * 60 * 
   localStaffSessions.set(token, now + ttlMs);
 }
 
-export function isLocalStaffTokenValid(token: string | undefined | null): boolean {
+function isLocalStaffTokenValid(token: string | undefined | null): boolean {
   if (!token || typeof token !== 'string') return false;
   const trimmed = token.trim();
   if (!trimmed) return false;

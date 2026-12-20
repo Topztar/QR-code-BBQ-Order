@@ -3,7 +3,7 @@ import express from 'express';
 import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import * as net from 'net';
-import { hashPin, invalidateAuthCache } from '../auth';
+import { hashPin, invalidateAuthCache, safeConstantTimeEqual, getOrMigrateStaffPinHash } from '../auth';
 import { createGetCachedSettings, sendToNetworkPrinter, createHandleSavePrinterIp, createHandleSavePrinterSettings } from '../helpers';
 
 
@@ -60,16 +60,9 @@ post('/printer/pin', requireStaffAuth, async (req, res) => {
   }
 
   try {
-    const credsRef = db.collection('secrets').doc('credentials');
-    const credsDoc = await credsRef.get();
-    let storedHash = credsDoc.data()?.staffPinHash;
-    if (!storedHash) {
-      const systemDoc = await db.collection('settings').doc('system').get();
-      const legacyPin = systemDoc.data()?.liveStaffPin || '070718';
-      storedHash = hashPin(legacyPin);
-    }
+    const { storedHash, credsRef } = await getOrMigrateStaffPinHash(db, { persistMigration: false });
 
-    if (hashPin(currentPin) !== storedHash) {
+    if (!safeConstantTimeEqual(hashPin(currentPin), storedHash)) {
       return res.status(400).json({ error: '目前解鎖金鑰輸入錯誤！' });
     }
 

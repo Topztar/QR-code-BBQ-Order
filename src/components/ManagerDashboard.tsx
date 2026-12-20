@@ -2,7 +2,7 @@ import { PRINTER_CONSTANTS } from '@sabay/shared';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
-import { resilientLazy } from '../App';
+import { resilientLazy } from '../lib/resilientLazy';
 import { Ingredient, Language, Category, TableConfig, Order, OrderStatus, Reservation, SoldOutType } from '../types';
 import { useDashboardStore } from '../stores/dashboard/useDashboardStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -110,7 +110,6 @@ interface ManagerDashboardProps {
   customerNotice?: string;
   onUpdateCustomerNotice?: (notice: string) => Promise<{ success: boolean; error?: string }>;
   onUpdateTableNumber?: (orderId: string, tableNumber: string) => Promise<{ success: boolean; error?: string }>;
-  staffPin?: string;
   promoCombo?: any;
   onSavePromoCombo?: (newConfig: any) => Promise<{ success: boolean; error?: string }>;
   popularItemIds?: string[];
@@ -132,8 +131,6 @@ interface ManagerDashboardProps {
   onEditReservation?: (id: string, updates: Partial<Reservation>) => Promise<{ success: boolean; error?: string }>;
   onDeleteReservation?: (id: string) => Promise<{ success: boolean; error?: string }>;
   isOpen?: boolean;
-  servicePaused?: boolean;
-  onToggleServicePause?: (paused: boolean) => Promise<void>;
   memberPointsRatio?: number;
   memberVipThreshold?: number;
   memberVipDiscountRate?: number;
@@ -190,7 +187,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   onUpdateOperatingHours,
   customerNotice = '',
   onUpdateCustomerNotice,
-  staffPin,
   promoCombo = { enabled: false, combos: [] } as any,
   onSavePromoCombo,
   popularItemIds = [],
@@ -385,7 +381,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   } = useManagerCheckout({
     menuItems,
     promoCombo,
-    staffPin,
     onPayOrder,
     onUpdateOrderItems,
     onDeleteOrder,
@@ -459,6 +454,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     printerSaveSuccess,
     printLogs,
     fetchPrintLogs,
+    printConfirmData,
     setPrintConfirmData,
     posBridgeUrl,
     setPosBridgeUrl,
@@ -605,7 +601,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             onPayOrder={onPayOrder}
             onBulkPayOrders={onBulkPayOrders}
             getPanelWidthClass={getPanelWidthClass}
-            staffPin={staffPin}
             setCheckoutSuccessData={setCheckoutSuccessData}
             setConfirmActionModal={setConfirmActionModal}
             billPrinter={billPrinter}
@@ -826,7 +821,6 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       <OrderDetailDrilldownModal
         selectedOrder={selectedOrder}
         setSelectedOrder={setSelectedOrder}
-        orders={orders}
         tables={tables}
         menuItems={menuItems}
         currentLang={currentLang}
@@ -885,6 +879,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
           handleBulkDeleteOrders={handleBulkDeleteOrders}
           handleExportOrdersReport={handleExportOrdersReport}
           isBulkDeleting={isBulkDeleting}
+          printConfirmData={printConfirmData}
+          setPrintConfirmData={setPrintConfirmData}
         />
       </ErrorBoundary>
 </div>

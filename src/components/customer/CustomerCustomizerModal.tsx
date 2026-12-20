@@ -5,7 +5,7 @@ import { TRANSLATIONS } from '../../data';
 import { X, ShoppingCart, Clock, AlertTriangle, Check } from 'lucide-react';
 import { orderCalculationService } from '@sabay/shared';
 import { useModalEscape } from '../../hooks/useModalEscape';
-import { CustomerModalErrorBoundary } from './CustomerModalErrorBoundary';
+import { ModalErrorBoundary } from '../common/ModalErrorBoundary';
 
 export interface CustomerCustomizerModalProps {
   selectedDetailItem: MenuItem | null;
@@ -30,7 +30,7 @@ export interface CustomerCustomizerModalProps {
   setActiveLightboxImg: (img: string | null) => void;
 }
 
-export function getMenuItemIngredients(item: MenuItem | null): { ingredientId: string; amount: number }[] {
+function getMenuItemIngredients(item: MenuItem | null): { ingredientId: string; amount: number }[] {
   if (!item) return [];
   if (item.recipe && Array.isArray(item.recipe) && item.recipe.length > 0) {
     return item.recipe;
@@ -101,7 +101,7 @@ export const CustomerCustomizerModal: React.FC<CustomerCustomizerModalProps> = (
   if (!selectedDetailItem) return null;
 
   return (
-    <CustomerModalErrorBoundary onClose={() => setSelectedDetailItem(null)}>
+    <ModalErrorBoundary onClose={() => setSelectedDetailItem(null)}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in"
@@ -663,6 +663,6 @@ export const CustomerCustomizerModal: React.FC<CustomerCustomizerModalProps> = (
         </div>
       </div>
       </div>
-    </CustomerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

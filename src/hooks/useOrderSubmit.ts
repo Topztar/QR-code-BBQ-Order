@@ -195,5 +195,5 @@ export function useOrderSubmit(
     }
   }, [setOrders]);
 
-  return { handlePlaceOrder, activeOrderSubmissionsRef };
+  return { handlePlaceOrder };
 }

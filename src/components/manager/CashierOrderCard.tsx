@@ -1,9 +1,9 @@
 import React from 'react';
 import { User, Phone, Clock } from 'lucide-react';
 import { Order, Language } from '../../types';
-import { orderCalculationService, formatTableDisplayLabel } from '@sabay/shared';
+import { formatTableDisplayLabel } from '@sabay/shared';
 import { getLocalizedText } from '../../utils/i18n';
-import { isTakeoutOrder } from '../../utils/orderUtils';
+import { getDineInElapsedAlert } from '../../utils/orderFormatting';
 
 export interface CashierOrderCardProps {
   order: Order;
@@ -33,17 +33,15 @@ export const CashierOrderCard: React.FC<CashierOrderCardProps> = React.memo(({
   onOpenTakeoutDetail,
 }) => {
   const isCompletedInKitchen = order.status === 'completed';
-  const isDineIn = !isTakeoutOrder(order);
-  const orderGuests = order.guestCount || 1;
-  const orderCalculated = orderCalculationService.calculateOrderPricing(order, menuItems);
-  const orderDisplayTotal = orderCalculated.total;
-  const avgAmt = orderDisplayTotal / orderGuests;
-  const orderCreatedAtTime = new Date(order.createdAt).getTime();
-  const timeElapsedMs = Date.now() - orderCreatedAtTime;
-
-  const orderIsHourElapsed = (timeElapsedMs >= 3600000) || isSimulated;
-  const orderBelowMinSpend = avgAmt < minSpend;
-  const showDineInAlert = isDineIn && orderBelowMinSpend && orderIsHourElapsed;
+  const {
+    isDineIn,
+    orderGuests,
+    orderDisplayTotal,
+    avgAmt,
+    timeElapsedMs,
+    orderIsHourElapsed,
+    showDineInAlert,
+  } = getDineInElapsedAlert(order, menuItems, minSpend, isSimulated);
 
   return (
     <div

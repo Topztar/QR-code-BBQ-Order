@@ -5,6 +5,7 @@ import { getLocalizedText } from '../../utils/i18n';
 import { getStatusMeta } from '../../utils/orderUtils';
 import { parseSafeDate } from '../../utils/dateUtils';
 import { exportToCSV } from '../../components/manager/ManagerDashboardUtils';
+import { formatItemCustomizationSummary } from '../../utils/orderFormatting';
 
 interface UseManagerAnalyticsAndExportParams {
   orders: Order[];
@@ -83,25 +84,8 @@ export function useManagerAnalyticsAndExport({
 
       const flatData = sortedOrders.map(order => {
         const itemSummaries = order.items.map((it) => {
-          const customizationDetails: string[] = [];
-          if (it.customization?.spiciness !== undefined) {
-            customizationDetails.push(`辣：${it.customization.spiciness === 1 ? '辣味' : '不辣'}`);
-          }
-          if (it.customization?.noodleType) {
-            const noodle = it.customization.noodleType === 'rice-noodle' ? '河粉' : (it.customization.noodleType === 'vermicelli' ? '米線' : '無');
-            customizationDetails.push(`麵：${noodle}`);
-          }
-          if (it.customization?.soupBase === 'coconut-milk') {
-            customizationDetails.push('湯：椰奶');
-          }
-          if (it.customization?.selectedAddOns && it.customization.selectedAddOns.length > 0) {
-            const addOnsText = it.customization.selectedAddOns.map((addon: any) => `+${getLocalizedText(addon.name, 'zh')} x${addon.qty || 1}`).join(',');
-            customizationDetails.push(`加購配料：${addOnsText}`);
-          }
-          if (it.customization?.notes) {
-            customizationDetails.push(`備註：${it.customization.notes}`);
-          }
-          const customizationStr = customizationDetails.length > 0 ? ` [${customizationDetails.join('; ')}]` : '';
+          const summary = formatItemCustomizationSummary(it, { style: 'csv', lang: 'zh' });
+          const customizationStr = summary ? ` [${summary}]` : '';
           return `${getLocalizedText(it.name, 'zh')} x${it.qty}${customizationStr}`;
         }).join(' | ');
 

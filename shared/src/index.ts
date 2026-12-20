@@ -143,18 +143,6 @@ const orderCalculationService = {
   ): number => {
     const breakdowns = orderCalculationService.calculatePromoComboBreakdown(items, combos, menuItemsList);
     return breakdowns.reduce((sum, b) => sum + b.discount, 0);
-  },
-  
-  calculateVipStatus(userPoints: number, vipThreshold: number = 300) {
-    const isVip = userPoints >= vipThreshold;
-    return {
-      isVip,
-      pointsToNext: isVip ? 0 : vipThreshold - userPoints
-    };
-  },
-
-  canRedeemReward(userPoints: number, itemCost: number) {
-    return userPoints >= itemCost;
   }
 };
 export { orderCalculationService };
@@ -524,6 +512,13 @@ export type {
   ValidateTakeoutPickupTimeOptions,
   TakeoutPickupValidationReason,
   ValidateTakeoutPickupTimeResult,
+  PublicOrderSource,
+  MenuItemAvailabilityResult,
+  PriceReconciliationResult,
+  ReservationConflictInput,
+  ReservationConflictOptions,
+  ReservationConflictValidationResult,
+  KdsLeaseEvaluationResult,
 } from './utils';
 
 export {
@@ -558,4 +553,11 @@ export {
   formatOperatingHourSlotLabel,
   getAvailableTakeoutPickupOptions,
   validateTakeoutPickupTime,
+  PUBLIC_ORDER_SOURCES,
+  isMenuItemAvailable,
+  computeIngredientDeductions,
+  buildPriceReconciliation,
+  maskPreservedForPublic,
+  validateReservationConflicts,
+  evaluateKdsLease,
 } from './utils';

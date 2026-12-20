@@ -1,5 +1,5 @@
-import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents } from '@sabay/shared';
 import express from 'express';
+import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents, isMenuItemAvailable } from '@sabay/shared';
 import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
@@ -465,18 +465,9 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
       // 提取目前真實售罄的品項 ID 清單
       const soldOutItemIds: string[] = [];
       for (const d of menuDocs) {
-        let available = d.available ?? d.isAvailable ?? true;
-        if (d.soldOutType === 'permanent') {
-          available = false;
-        } else if (d.soldOutType === 'daily') {
-          if (d.soldOutDate === todayStr) {
-            available = false;
-          } else {
-            available = true;
-          }
+        if (!isMenuItemAvailable(d, todayStr).available) {
+          soldOutItemIds.push(d.id);
         }
-        if (d.trackInventory && typeof d.inventoryCount === 'number' && d.inventoryCount <= 0) available = false;
-        if (!available) soldOutItemIds.push(d.id);
       }
 
       res.json({

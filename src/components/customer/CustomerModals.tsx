@@ -6,7 +6,7 @@ import {
 } from '@sabay/shared';
 import { sanitizePhoneDigits, isValidTaiwanPhone, TAIWAN_PHONE_ERROR_MSG } from '../../utils/phoneValidator';
 import { useModalEscape } from '../../hooks/useModalEscape';
-import { CustomerModalErrorBoundary } from './CustomerModalErrorBoundary';
+import { ModalErrorBoundary } from '../common/ModalErrorBoundary';
 
 const WEEKDAY_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 
@@ -31,7 +31,7 @@ export const CustomerLightboxModal: React.FC<CustomerLightboxModalProps> = ({
   if (!activeLightboxImg) return null;
 
   return (
-    <CustomerModalErrorBoundary onClose={() => setActiveLightboxImg(null)}>
+    <ModalErrorBoundary onClose={() => setActiveLightboxImg(null)}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/95 z-[100] flex flex-col items-center justify-center p-4 transition-all duration-300 animate-fade-in"
@@ -66,7 +66,7 @@ export const CustomerLightboxModal: React.FC<CustomerLightboxModalProps> = ({
         💡 本照片已自動進行向量與點陣雙重高畫質等比例縮放，完美適應您目前的螢幕尺寸及視窗解析度。
       </p>
       </div>
-    </CustomerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };
 
@@ -170,7 +170,7 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
   const rolledOverFromToday = hasAvailableSlots && !availableDays[0].isToday;
 
   return (
-    <CustomerModalErrorBoundary onClose={() => setShowTakeoutFormModal(false)}>
+    <ModalErrorBoundary onClose={() => setShowTakeoutFormModal(false)}>
       <div 
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[60] flex items-center justify-center p-4 overflow-y-auto animate-fadeIn"
@@ -403,6 +403,6 @@ export const CustomerTakeoutModal: React.FC<CustomerTakeoutModalProps> = ({
         </form>
       </div>
       </div>
-    </CustomerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

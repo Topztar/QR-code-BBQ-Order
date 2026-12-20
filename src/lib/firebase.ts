@@ -104,12 +104,14 @@ export async function getFirestoreDb(): Promise<Firestore | null> {
     try {
       if (isEmulatorMode) {
         // 🛡️ 模擬器環境強制使用記憶體快取，隔離生產環境 IndexedDB 髒資料與 Mutation Queue 衝突
+        // 同時啟用 experimentalForceLongPolling: true 防止 Named DB 在 Emulator WebChannel 發生 ca9/b815 斷言風暴
         instance = initializeFirestore(app, {
-          localCache: memoryLocalCache()
+          localCache: memoryLocalCache(),
+          experimentalForceLongPolling: true,
         }, FIRESTORE_DATABASE_ID);
 
         connectFirestoreEmulator(instance, 'localhost', 8080);
-        console.log('[Firebase] Connected to Local Firestore Emulator (Port 8080) with memoryLocalCache.');
+        console.log('[Firebase] Connected to Local Firestore Emulator (Port 8080) with memoryLocalCache + longPolling.');
       } else if (isIOSSafari) {
         // 🛡️ iOS WebKit 安全防護：直通 memoryLocalCache，完全免疫 IndexedDB Web Lock 死鎖、孤兒租約與配額例外
         console.log('[Firebase] iOS Safari / WKWebView detected. Enforcing safe memoryLocalCache.');

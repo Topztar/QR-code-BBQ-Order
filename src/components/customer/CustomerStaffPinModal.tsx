@@ -2,7 +2,7 @@ import React from 'react';
 import { apiFetch } from '../../lib/api';
 import { sessionAuth } from '../../lib/sessionAuth';
 import { useModalEscape } from '../../hooks/useModalEscape';
-import { CustomerModalErrorBoundary } from './CustomerModalErrorBoundary';
+import { ModalErrorBoundary } from '../common/ModalErrorBoundary';
 
 export interface CustomerStaffPinModalProps {
   showPasscodeModal: boolean;
@@ -32,7 +32,7 @@ export const CustomerStaffPinModal: React.FC<CustomerStaffPinModalProps> = ({
   if (!showPasscodeModal) return null;
 
   return (
-    <CustomerModalErrorBoundary onClose={() => setShowPasscodeModal(false)}>
+    <ModalErrorBoundary onClose={() => setShowPasscodeModal(false)}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center z-[100] p-4"
@@ -106,6 +106,6 @@ export const CustomerStaffPinModal: React.FC<CustomerStaffPinModalProps> = ({
         </div>
       </div>
       </div>
-    </CustomerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

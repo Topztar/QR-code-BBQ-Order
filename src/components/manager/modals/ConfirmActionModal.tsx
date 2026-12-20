@@ -1,7 +1,7 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useModalEscape } from '../../../hooks/useModalEscape';
-import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 export interface ConfirmActionModalConfig {
   isOpen: boolean;
@@ -22,7 +22,7 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({ config, 
   if (!config || !config.isOpen) return null;
 
   return (
-    <ManagerModalErrorBoundary onClose={onClose}>
+    <ModalErrorBoundary onClose={onClose}>
       <div 
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4 text-xs font-sans animate-fadeIn"
@@ -62,6 +62,6 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({ config, 
         </div>
       </div>
       </div>
-    </ManagerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

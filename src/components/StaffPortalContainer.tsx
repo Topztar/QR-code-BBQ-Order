@@ -3,32 +3,23 @@ import { useRestaurantData } from '../context/RestaurantDataContext';
 import { useOrderData } from '../context/OrderDataContext';
 import { PrinterDataProvider, usePrinterData } from '../context/PrinterDataContext';
 import { Language } from '../types';
-import { resilientLazy } from '../App';
+import { resilientLazy } from '../lib/resilientLazy';
+import { ViewLoadingFallback } from './common/ViewLoadingFallback';
 import { safeStorage } from '../lib/safeStorage';
 import { apiFetch } from '../lib/api';
 
 const KitchenDisplaySystem = resilientLazy(() => import('./KitchenDisplaySystem').then(m => ({ default: m.KitchenDisplaySystem })));
 const ManagerDashboard = resilientLazy(() => import('./ManagerDashboard').then(m => ({ default: m.ManagerDashboard })));
 
-const ViewLoadingFallback = () => (
-  <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
-    <div className="w-10 h-10 border-3 border-[#E5B453]/20 border-t-[#E5B453] rounded-full animate-spin" />
-    <p className="text-xs text-[#E5B453]/80 font-mono tracking-widest uppercase animate-pulse">
-      載入中 Loading System...
-    </p>
-  </div>
-);
-
 interface StaffPortalContainerProps {
   activeTab: 'kitchen' | 'admin' | 'cashier';
   lang: Language;
   adminSubTab: any;
   setAdminSubTab: (tab: any) => void;
-  staffPin: string;
   onStaffLogout?: () => void;
 }
 
-function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, staffPin, onStaffLogout }: StaffPortalContainerProps) {
+function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, onStaffLogout }: StaffPortalContainerProps) {
   const handleSendPromoPush = async (notif: { title: string; message: string; badge?: string }) => {
     // NOTE: Implemented in future marketing module
     console.info('[Marketing Module Backlog] Promo push broadcast deferred to Phase 6+', notif);
@@ -94,7 +85,6 @@ function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, staffP
     handlePayOrder,
     handleBulkPayOrders,
     handleDeleteOrder,
-    
   } = useOrderData();
 
   const {
@@ -200,7 +190,6 @@ function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, staffP
           onUpdateOperatingHours={handleUpdateOperatingHours}
           customerNotice={customerNotice}
           onUpdateCustomerNotice={handleUpdateCustomerNotice}
-          staffPin={staffPin}
           popularItemIds={popularItemIds}
           onUpdatePopularItemIds={handleUpdatePopularItemIds}
           printerIp={printerIp}
@@ -208,8 +197,6 @@ function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, staffP
           refreshPrintLogs={refreshPrintLogs}
           onPrintTestPage={handlePrintTestPage}
           onAddIngredient={handleAddIngredient}
-          servicePaused={servicePaused}
-          onToggleServicePause={handleToggleServicePause}
           memberPointsRatio={memberPointsRatio}
           memberVipThreshold={memberVipThreshold}
           memberVipDiscountRate={memberVipDiscountRate}

@@ -3,7 +3,7 @@ import { TableConfig } from '../../types';
 import { Calendar, Check, AlertTriangle, Loader2 } from 'lucide-react';
 import { sanitizePhoneDigits } from '../../utils/phoneValidator';
 import { useModalEscape } from '../../hooks/useModalEscape';
-import { CustomerModalErrorBoundary } from './CustomerModalErrorBoundary';
+import { ModalErrorBoundary } from '../common/ModalErrorBoundary';
 
 export interface CustomerReservationModalProps {
   showReservationModal: boolean;
@@ -84,7 +84,7 @@ export const CustomerReservationModal: React.FC<CustomerReservationModalProps> =
   if (!showReservationModal) return null;
 
   return (
-    <CustomerModalErrorBoundary onClose={() => setShowReservationModal(false)}>
+    <ModalErrorBoundary onClose={() => setShowReservationModal(false)}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4 text-xs font-sans animate-fade-in"
@@ -586,6 +586,6 @@ export const CustomerReservationModal: React.FC<CustomerReservationModalProps> =
         </form>
       </div>
       </div>
-    </CustomerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

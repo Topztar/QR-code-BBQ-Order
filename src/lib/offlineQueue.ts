@@ -72,7 +72,7 @@ export function getOfflineQueue(): QueuedRequest[] {
 }
 
 // Persist request queue to memory cache, safeStorage and durable IndexedDB
-export function saveOfflineQueue(queue: QueuedRequest[]) {
+function saveOfflineQueue(queue: QueuedRequest[]) {
   memoryQueueCache = [...queue];
   // 1. Synchronous fallback for immediate consistency
   try {

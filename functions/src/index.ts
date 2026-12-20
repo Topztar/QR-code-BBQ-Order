@@ -161,7 +161,7 @@ import { registerSettingsRoutes } from './routes/settings';
 import { registerPrinterRoutes } from './routes/printer';
 import { registerStaffRoutes } from './routes/staff';
 import { registerMembersRoutes } from './routes/members';
-import { cleanupStorageImage } from './helpers';
+import { cleanupMenuImages } from './helpers';
 
 // ============================================================
 // 統一路由 Context（傳入各模組的共用依賴）
@@ -217,57 +217,8 @@ export const onMenuItemWritten = onDocumentWritten({
     const beforeData = event.data?.before.exists ? event.data.before.data() : null;
     const afterData = event.data?.after.exists ? event.data.after.data() : null;
 
-    // 情境 1: 餐點被刪除 -> 清理舊圖片、縮圖與 AVIF 版本
-    if (beforeData && !afterData) {
-      if (beforeData.image) {
-        console.log(`[Firestore Trigger] Menu deleted (${event.params.menuId}), cleaning image: ${beforeData.image}`);
-        await cleanupStorageImage(beforeData.image, storageBucket);
-      }
-      if (beforeData.thumbnailUrl) {
-        console.log(`[Firestore Trigger] Menu deleted (${event.params.menuId}), cleaning thumbnail: ${beforeData.thumbnailUrl}`);
-        await cleanupStorageImage(beforeData.thumbnailUrl, storageBucket);
-      }
-      if (beforeData.avifUrl) {
-        console.log(`[Firestore Trigger] Menu deleted (${event.params.menuId}), cleaning avif: ${beforeData.avifUrl}`);
-        await cleanupStorageImage(beforeData.avifUrl, storageBucket);
-      }
-      if (beforeData.avifThumbnailUrl) {
-        console.log(`[Firestore Trigger] Menu deleted (${event.params.menuId}), cleaning avif thumbnail: ${beforeData.avifThumbnailUrl}`);
-        await cleanupStorageImage(beforeData.avifThumbnailUrl, storageBucket);
-      }
-      return;
-    }
-
-    // 情境 2: 餐點被更新 -> 若圖片、縮圖或 AVIF 有更換，清理舊檔案
-    if (beforeData && afterData) {
-      const oldImage = beforeData.image;
-      const newImage = afterData.image;
-      if (oldImage && oldImage !== newImage) {
-        console.log(`[Firestore Trigger] Menu updated (${event.params.menuId}) with new image, cleaning old image: ${oldImage}`);
-        await cleanupStorageImage(oldImage, storageBucket);
-      }
-
-      const oldThumb = beforeData.thumbnailUrl;
-      const newThumb = afterData.thumbnailUrl;
-      if (oldThumb && oldThumb !== newThumb) {
-        console.log(`[Firestore Trigger] Menu updated (${event.params.menuId}) with new thumbnail, cleaning old thumb: ${oldThumb}`);
-        await cleanupStorageImage(oldThumb, storageBucket);
-      }
-
-      const oldAvif = beforeData.avifUrl;
-      const newAvif = afterData.avifUrl;
-      if (oldAvif && oldAvif !== newAvif) {
-        console.log(`[Firestore Trigger] Menu updated (${event.params.menuId}) with new avif, cleaning old avif: ${oldAvif}`);
-        await cleanupStorageImage(oldAvif, storageBucket);
-      }
-
-      const oldAvifThumb = beforeData.avifThumbnailUrl;
-      const newAvifThumb = afterData.avifThumbnailUrl;
-      if (oldAvifThumb && oldAvifThumb !== newAvifThumb) {
-        console.log(`[Firestore Trigger] Menu updated (${event.params.menuId}) with new avif thumb, cleaning old avif thumb: ${oldAvifThumb}`);
-        await cleanupStorageImage(oldAvifThumb, storageBucket);
-      }
-      return;
+    if (beforeData) {
+      await cleanupMenuImages(beforeData, afterData, storageBucket);
     }
   } catch (error: any) {
     console.error(`[Firestore Trigger Error] onMenuItemWritten failed for menuId: ${event.params.menuId}`, error);

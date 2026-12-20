@@ -4,7 +4,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
 import { getTaipeiTimeComponents } from '@sabay/shared';
-import { hashPin, invalidateAuthCache, safeConstantTimeEqual, recordActiveSessionToken } from '../auth';
+import { hashPin, invalidateAuthCache, safeConstantTimeEqual, recordActiveSessionToken, getOrMigrateStaffPinHash } from '../auth';
 
 
 // ============================================================
@@ -44,68 +44,8 @@ get('/push-notifications', async (_req, res) => {
 
 // --- POST/PUT/DELETE APIs ---
 
-// 17. Submit Order
-get('/staff/pin/value', (_req, res) => {
-  res.json({ blocked: true });
-});
-
 get('/staff/verify', requireStaffAuth, (_req, res) => {
   res.json({ valid: true });
-});
-
-post('/staff/pin/check-path', pinRateLimiter, async (req, res) => {
-  const { pathPin } = req.body;
-  if (!pathPin) {
-    return res.status(400).json({ valid: false, error: 'Missing pathPin' });
-  }
-  try {
-    const credsRef = db.collection('secrets').doc('credentials');
-    const credsDoc = await credsRef.get();
-    const credsData = credsDoc.data() || {};
-
-    // 🛡️ Check for brute‑force lock
-    const now = Date.now();
-    const lockedUntil = credsData.lockedUntil ? Number(credsData.lockedUntil) : 0;
-    if (lockedUntil && now < lockedUntil) {
-      const remainingMinutes = Math.ceil((lockedUntil - now) / (60 * 1000));
-      return res.status(429).json({ valid: false, locked: true, remainingMinutes });
-    }
-
-    const currentFailedAttempts = (lockedUntil && now >= lockedUntil) ? 0 : (credsData.failedAttempts || 0);
-
-    let storedHash = credsData.staffPinHash;
-    if (!storedHash) {
-      // Fallback & migrate legacy pin
-      const systemDoc = await db.collection('settings').doc('system').get();
-      const legacyPin = systemDoc.data()?.liveStaffPin || '070718';
-      storedHash = hashPin(legacyPin);
-      await credsRef.set({ staffPinHash: storedHash }, { merge: true });
-    }
-    const inputHash = hashPin(pathPin);
-    if (safeConstantTimeEqual(inputHash, storedHash)) {
-      if (currentFailedAttempts > 0 || lockedUntil) {
-        await credsRef.set({ failedAttempts: 0, lockedUntil: null }, { merge: true });
-      }
-      return res.json({ valid: true });
-    }
-
-    const failedAttempts = currentFailedAttempts + 1;
-    const updateData: Record<string, any> = {
-      failedAttempts,
-      lastFailedAt: new Date().toISOString(),
-    };
-    if (failedAttempts >= 5) {
-      const lockDuration = 15 * 60 * 1000;
-      updateData.lockedUntil = now + lockDuration;
-      await credsRef.set(updateData, { merge: true });
-      return res.status(429).json({ valid: false, locked: true, remainingMinutes: 15 });
-    }
-    await credsRef.set(updateData, { merge: true });
-    return res.json({ valid: false, remainingAttempts: 5 - failedAttempts });
-  } catch (error) {
-    console.error('Error checking staff path PIN:', error);
-    return res.status(500).json({ valid: false, error: 'Internal server error' });
-  }
 });
 
 post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
@@ -119,9 +59,7 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
   }
 
   try {
-    const credsRef = db.collection('secrets').doc('credentials');
-    const credsDoc = await credsRef.get();
-    const credsData = credsDoc.data() || {};
+    const { storedHash, credsRef, credsData } = await getOrMigrateStaffPinHash(db);
 
     // 🛡️ 檢查是否處於暴力破解鎖定狀態
     const now = Date.now();
@@ -138,15 +76,6 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
 
     // 🛡️ 鎖定過期後重置失敗次數，消除「過期後錯 1 次立刻重鎖 15 分鐘」的殭屍次數陷阱
     const currentFailedAttempts = (lockedUntil && now >= lockedUntil) ? 0 : (credsData.failedAttempts || 0);
-
-    let storedHash = credsData.staffPinHash;
-    if (!storedHash) {
-      // Fallback & automatic migration from legacy settings
-      const systemDoc = await db.collection('settings').doc('system').get();
-      const legacyPin = systemDoc.data()?.liveStaffPin || '070718';
-      storedHash = hashPin(legacyPin);
-      await credsRef.set({ staffPinHash: storedHash }, { merge: true });
-    }
 
     const inputHash = hashPin(pin);
     if (safeConstantTimeEqual(inputHash, storedHash)) {
@@ -222,14 +151,7 @@ put('/staff/pin', requireStaffAuth, async (req, res) => {
   }
 
   try {
-    const credsRef = db.collection('secrets').doc('credentials');
-    const credsDoc = await credsRef.get();
-    let storedHash = credsDoc.data()?.staffPinHash;
-    if (!storedHash) {
-      const systemDoc = await db.collection('settings').doc('system').get();
-      const legacyPin = systemDoc.data()?.liveStaffPin || '070718';
-      storedHash = hashPin(legacyPin);
-    }
+    const { storedHash, credsRef } = await getOrMigrateStaffPinHash(db, { persistMigration: false });
 
     if (!safeConstantTimeEqual(hashPin(currentPin), storedHash)) {
       return res.status(400).json({ error: '目前金鑰輸入錯誤！' });

@@ -13,7 +13,7 @@ export interface ReservationSettingModalProps {
 }
 
 import { useModalEscape } from '../../../hooks/useModalEscape';
-import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 import { useReservationForm } from '../../../hooks/useReservationForm';
 import { useRestaurantData } from '../../../context/RestaurantDataContext';
@@ -100,7 +100,7 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
   if (!isOpen) return null;
 
   return (
-    <ManagerModalErrorBoundary onClose={onClose}>
+    <ModalErrorBoundary onClose={onClose}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 text-xs font-sans animate-fadeIn"
@@ -520,6 +520,6 @@ export const ReservationSettingModal: React.FC<ReservationSettingModalProps> = (
         </div>
       </form>
       </div>
-    </ManagerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

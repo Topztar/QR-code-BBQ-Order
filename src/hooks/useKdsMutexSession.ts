@@ -4,6 +4,7 @@ import { safeStorage } from '../lib/safeStorage';
 import { apiFetch } from '../lib/api';
 import { isFirebaseSyncEnabled, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { sessionAuth } from '../lib/sessionAuth';
+import { useStaffAuthState } from './useStaffAuthState';
 
 
 export function useKdsMutexSession(
@@ -11,19 +12,7 @@ export function useKdsMutexSession(
   isNetworkOnline: boolean,
   syncActive: boolean
 ) {
-  const [isStaffAuthenticated, setIsStaffAuthenticated] = useState<boolean>(() => sessionAuth.isAuthenticated());
-
-  useEffect(() => {
-    const handleAuthChange = () => {
-      setIsStaffAuthenticated(sessionAuth.isAuthenticated());
-    };
-    window.addEventListener('sabay_auth_changed', handleAuthChange);
-    window.addEventListener('sabay_auth_expired', handleAuthChange);
-    return () => {
-      window.removeEventListener('sabay_auth_changed', handleAuthChange);
-      window.removeEventListener('sabay_auth_expired', handleAuthChange);
-    };
-  }, []);
+  const isStaffAuthenticated = useStaffAuthState();
 
   const [currentDeviceId] = useState<string>(() => {
     try {
@@ -101,9 +90,14 @@ export function useKdsMutexSession(
         try {
           const payload = JSON.stringify({ deviceId: currentDeviceId });
           if (typeof fetch !== 'undefined') {
+            const token = sessionAuth.getToken();
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (token) {
+              headers['Authorization'] = `Bearer ${token}`;
+            }
             fetch('/api/kds/release-kitchen', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: payload,
               keepalive: true
             }).catch(() => {});

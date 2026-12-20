@@ -69,9 +69,6 @@ export const createCashierSlice: StateCreator<
   isAdjustingSurcharge: false,
   setIsAdjustingSurcharge: (val) => set({ isAdjustingSurcharge: val }),
 
-  cashierNewItemInput: '',
-  setCashierNewItemInput: (val) => set({ cashierNewItemInput: val }),
-
   takeoutDetailModalOrder: null,
   setTakeoutDetailModalOrder: (order) => set({ takeoutDetailModalOrder: order }),
 

@@ -23,7 +23,7 @@ let utteranceHeartbeat: any = null;
 /**
  * Lazily initialize and return the global AudioContext instance
  */
-export function getAudioContext(): AudioContext | null {
+function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (!globalAudioCtx) {
     const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -67,7 +67,7 @@ export async function unlockAudio(): Promise<boolean> {
 /**
  * Load and cache available system speech synthesis voices
  */
-export function loadVoices(): SpeechSynthesisVoice[] {
+function loadVoices(): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return [];
   }
@@ -254,7 +254,7 @@ export function stopSpeech(): void {
   }
 }
 
-export const TTS_LOCALE_MAP: Record<Language, string> = {
+const TTS_LOCALE_MAP: Record<Language, string> = {
   zh: 'zh-TW',
   en: 'en-US',
   ja: 'ja-JP',
@@ -298,7 +298,7 @@ function findBestMandarinVoice(): SpeechSynthesisVoice | null {
 /**
  * Find the most suitable voice for the specified language on the device
  */
-export function findBestVoiceForLanguage(lang: Language = 'zh'): SpeechSynthesisVoice | null {
+function findBestVoiceForLanguage(lang: Language = 'zh'): SpeechSynthesisVoice | null {
   const voices = cachedVoices.length > 0 ? cachedVoices : loadVoices();
   if (!voices || voices.length === 0) return null;
 

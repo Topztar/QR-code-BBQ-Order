@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Plus } from 'lucide-react';
 import { memberService } from '../../../services/memberService';
+import { apiFetch } from '../../../lib/api';
 import { useModalEscape } from '../../../hooks/useModalEscape';
-import { ManagerModalErrorBoundary } from './ManagerModalErrorBoundary';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 export interface AddMemberModalProps {
   isOpen: boolean;
@@ -78,12 +79,25 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
       return;
     }
 
+    apiFetch('/api/members', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: trimmedEmail,
+        name: trimmedName,
+        balance: parsedBalance,
+        points: parsedPoints,
+      }),
+    }).catch((err) => {
+      console.warn('[AddMemberModal] Cloud member sync deferred/offline:', err);
+    });
+
     onSuccess();
     onClose();
   };
 
   return (
-    <ManagerModalErrorBoundary onClose={onClose}>
+    <ModalErrorBoundary onClose={onClose}>
       <div
         role="dialog" aria-modal="true"
         className="fixed inset-0 bg-black/85 backdrop-blur-md z-[10000] flex items-center justify-center p-4 text-xs font-sans animate-fadeIn"
@@ -192,6 +206,6 @@ export const AddMemberModal: React.FC<AddMemberModalProps> = ({
         </div>
         </div>
       </div>
-    </ManagerModalErrorBoundary>
+    </ModalErrorBoundary>
   );
 };

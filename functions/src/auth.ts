@@ -83,10 +83,33 @@ async function loadActiveSessionsFromDb(
   return sessions;
 }
 
-export async function getStoredActiveToken(db: ReturnType<typeof getFirestore>): Promise<{ token: string; expiresAt: number } | null> {
-  const sessions = await loadActiveSessionsFromDb(db, false);
-  if (sessions.length === 0) return null;
-  return sessions[sessions.length - 1];
+export interface StaffPinHashLookupResult {
+  storedHash: string;
+  credsRef: FirebaseFirestore.DocumentReference;
+  credsData: Record<string, any>;
+}
+
+/**
+ * Retrieves `staffPinHash` from `secrets/credentials`, migrating legacy `settings/system.liveStaffPin`
+ * (default `'070718'`) into `secrets/credentials` if `staffPinHash` is not yet stored.
+ */
+export async function getOrMigrateStaffPinHash(
+  db: ReturnType<typeof getFirestore>,
+  opts?: { persistMigration?: boolean }
+): Promise<StaffPinHashLookupResult> {
+  const credsRef = db.collection('secrets').doc('credentials');
+  const credsDoc = await credsRef.get();
+  const credsData = credsDoc.data() || {};
+  let storedHash = credsData.staffPinHash;
+  if (!storedHash) {
+    const systemDoc = await db.collection('settings').doc('system').get();
+    const legacyPin = systemDoc.data()?.liveStaffPin || '070718';
+    storedHash = hashPin(legacyPin);
+    if (opts?.persistMigration !== false) {
+      await credsRef.set({ staffPinHash: storedHash }, { merge: true });
+    }
+  }
+  return { storedHash, credsRef, credsData };
 }
 
 export async function verifyStaffToken(

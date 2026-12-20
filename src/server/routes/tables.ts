@@ -1,17 +1,9 @@
 import express from 'express';
 import crypto from 'crypto';
-import { parseTableIds, getTaipeiTimeComponents } from '@sabay/shared';
+import { parseTableIds, getTaipeiTimeComponents, maskPreservedForPublic } from '@sabay/shared';
 import { TableConfig, Reservation } from '../../types';
 import { validateReservationPayload, sanitizeString } from '../../../functions/src/validators';
 import { isLocalStaffRequest } from './staff';
-
-function maskPreservedForPublic(preservedFor: unknown): string {
-  if (typeof preservedFor !== 'string') return '';
-  const trimmed = preservedFor.trim();
-  if (!trimmed) return '';
-  const timeMatch = trimmed.match(/\((\d{1,2}:\d{2})\)/);
-  return timeMatch ? `已預約 (${timeMatch[1]})` : '已預約';
-}
 
 const VALID_RES_STATUSES = new Set([
   'pending',

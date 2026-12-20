@@ -65,8 +65,6 @@ export function TableStatusSync() {
     });
   }, [setTables]);
 
-  const hasInitializedRef = useRef(false);
-
   // Trigger sync only when order signature changes, reservations signature changes,
   // or on first non-empty tables load. NEVER re-trigger when tables state updates itself!
   useEffect(() => {
@@ -74,7 +72,6 @@ export function TableStatusSync() {
     if (!currentTables || currentTables.length === 0) return;
 
     checkAndSyncTables();
-    hasInitializedRef.current = true;
 
     // S-06: Derive table status natively from snapshot instead of 15s interval loop.
     let earliestTimeout = Infinity;

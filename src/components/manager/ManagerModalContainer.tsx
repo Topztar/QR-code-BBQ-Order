@@ -7,6 +7,7 @@ import { ConfirmActionModal } from './modals/ConfirmActionModal';
 import { AdjustPointsModal } from './modals/AdjustPointsModal';
 import { AddMemberModal } from './modals/AddMemberModal';
 import { BulkDeleteOrdersModal } from './modals/BulkDeleteOrdersModal';
+import { PrintConfirmModal, PrintConfirmData } from '../common/PrintConfirmModal';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
 import { useShallow } from 'zustand/react/shallow';
 import { Category, Ingredient, TableConfig, Reservation } from '../../types';
@@ -35,6 +36,8 @@ export interface ManagerModalContainerProps {
   handleBulkDeleteOrders: (thresholdDate: string) => void | Promise<void>;
   handleExportOrdersReport: () => void;
   isBulkDeleting: boolean;
+  printConfirmData?: PrintConfirmData | null;
+  setPrintConfirmData?: (data: PrintConfirmData | null) => void;
 }
 
 export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
@@ -42,7 +45,8 @@ export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
   onAddMenuItem, onEditMenuItem, onAddCategory, onEditCategory,
   onAddTable, onEditTable, onAddReservation, onEditReservation,
   checkoutSuccessData, setCheckoutSuccessData, handleSavePointsAdjustment, loadMembers,
-  handleBulkDeleteOrders, handleExportOrdersReport, isBulkDeleting
+  handleBulkDeleteOrders, handleExportOrdersReport, isBulkDeleting,
+  printConfirmData = null, setPrintConfirmData
 }) => {
   const {
     isDishFormOpen, setIsDishFormOpen, editingItem,
@@ -265,6 +269,11 @@ export const ManagerModalContainer: React.FC<ManagerModalContainerProps> = ({
         onConfirmDelete={handleBulkDeleteOrders}
         onExportReport={handleExportOrdersReport}
         isBulkDeleting={isBulkDeleting}
+      />
+
+      <PrintConfirmModal
+        printConfirmData={printConfirmData}
+        setPrintConfirmData={setPrintConfirmData}
       />
     </>
   );

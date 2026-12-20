@@ -2,7 +2,7 @@ import express from 'express';
 import { validateVersion } from '../middleware/validateVersion';
 import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
-import { hashPin, invalidateAuthCache, safeConstantTimeEqual } from '../auth';
+import { hashPin, invalidateAuthCache, safeConstantTimeEqual, getOrMigrateStaffPinHash } from '../auth';
 import { cachedServicePause, setCachedServicePause, CACHE_TTL_MS, createGetCachedSettings, evaluateStoreScheduleFromData, setCachedNotificationSettings, setCachedSettings } from '../helpers';
 import { sendTestNotification } from '../services/notification';
 import { invalidatePublicBootstrapCache } from './bootstrap';
@@ -360,9 +360,7 @@ export function registerSettingsRoutes(app: express.Application, ctx: RouteConte
         return res.status(400).json({ error: '請輸入有效的員工解鎖 PIN 碼！' });
       }
 
-      const credsRef = db.collection('secrets').doc('credentials');
-      const credsDoc = await credsRef.get();
-      const credsData = credsDoc.data() || {};
+      const { storedHash, credsRef, credsData } = await getOrMigrateStaffPinHash(db);
 
       // 🛡️ 檢查是否處於暴力破解鎖定狀態
       const now = Date.now();
@@ -374,14 +372,6 @@ export function registerSettingsRoutes(app: express.Application, ctx: RouteConte
           locked: true,
           remainingMinutes
         });
-      }
-
-      let storedHash = credsData.staffPinHash;
-      if (!storedHash) {
-        const systemDoc = await db.collection('settings').doc('system').get();
-        const legacyPin = systemDoc.data()?.liveStaffPin || '070718';
-        storedHash = hashPin(legacyPin);
-        await credsRef.set({ staffPinHash: storedHash }, { merge: true });
       }
 
       if (!safeConstantTimeEqual(hashPin(pin), storedHash)) {

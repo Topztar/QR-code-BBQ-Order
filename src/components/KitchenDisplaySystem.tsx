@@ -16,16 +16,35 @@ import { TRANSLATIONS } from '../data';
 import { safeStorage } from '../lib/safeStorage';
 import { useKdsAudio } from '../hooks/useKdsAudio';
 import { useKDSContinuousAlarm } from '../hooks/useKDSContinuousAlarm';
+import { useKdsDictation } from '../hooks/useKdsDictation';
+import { useKdsSwipeComplete } from '../hooks/useKdsSwipeComplete';
 import { useOrderData } from '../context/OrderDataContext';
-import { ShieldAlert, LogOut, Moon } from 'lucide-react';
 import { stopFirebaseSync, startFirebaseSync } from '../lib/firebase';
 import { useIdleTimeout } from '../hooks/useIdleTimeout';
+import {
+  getKdsUrgencyText,
+  getKdsElapsedTime,
+  getKdsTableOccupancyElapsedTime,
+  isKdsOrderLateForPrepTime,
+} from '../utils/kdsTimeUtils';
 import { KdsHourlyChart } from './KdsHourlyChart';
 import { KdsHeader } from './kds/KdsHeader';
 import { KdsMergedView } from './kds/KdsMergedView';
 import { KdsTicketCard } from './kds/KdsTicketCard';
 import { KdsStationSummary } from './kds/KdsStationSummary';
-import { KdsQuickViewModal, KdsPrintConfirmModal } from './kds/KdsModals';
+import { KdsQuickViewModal, KdsPrintConfirmModal, KdsStatusOverlays } from './kds/KdsModals';
+
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (active && payload && payload.length) {
+    return (
+      <div className="bg-[#121212] border border-[#E5B453]/40 p-2.5 rounded-lg shadow-xl text-xs font-mono">
+        <p className="text-white font-bold">{label}</p>
+        <p className="text-[#E5B453] mt-1">訂單量: {payload[0].value} 筆</p>
+      </div>
+    );
+  }
+  return null;
+};
 
 interface KitchenDisplaySystemProps {
   currentLang: Language;
@@ -125,7 +144,7 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   } = useKdsAudio(currentLang);
 
   // 🔔 KDS Continuous Alarm Loop
-  const { pendingCount, unlockAudioContext } = useKDSContinuousAlarm({
+  const { unlockAudioContext } = useKDSContinuousAlarm({
     orders: deferredOrders,
     intervalMs: 8000,
     enabled: ttsEnabled,
@@ -178,7 +197,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
       setShowOccupiedModal(false);
       try { safeStorage.setItem('kds-login-role', 'kitchen'); } catch (_) {}
     } else {
-      // 切換為 staff
       await handleReleaseKitchenRole();
       setKdsRole('staff');
       try { safeStorage.setItem('kds-login-role', 'staff'); } catch (_) {}
@@ -203,45 +221,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
       try { safeStorage.setItem('kds-login-role', 'staff'); } catch (_) {}
     }
   }, [isKitchenPreempted, kdsRole]);
-
-  // Drag / Touch state for Swipe-to-Complete
-  const [dragStates, setDragStates] = useState<{
-    [orderId: string]: { startX: number; currentX: number; isDragging: boolean };
-  }>({});
-
-  const handleCardTouchStart = useCallback((orderId: string, clientX: number) => {
-    setDragStates((prev) => ({
-      ...prev,
-      [orderId]: { startX: clientX, currentX: clientX, isDragging: true },
-    }));
-  }, []);
-
-  const handleCardTouchMove = useCallback((orderId: string, clientX: number) => {
-    setDragStates((prev) => {
-      const drag = prev[orderId];
-      if (!drag || !drag.isDragging) return prev;
-      return {
-        ...prev,
-        [orderId]: { ...drag, currentX: clientX },
-      };
-    });
-  }, []);
-
-  const handleCardTouchEnd = useCallback((orderId: string) => {
-    setDragStates((prev) => {
-      const drag = prev[orderId];
-      if (!drag || !drag.isDragging) return prev;
-
-      const offset = Math.max(0, drag.currentX - drag.startX);
-      if (offset >= 150) {
-        handleStatusChange(orderId, 'completed');
-      }
-
-      const next = { ...prev };
-      delete next[orderId];
-      return next;
-    });
-  }, []);
 
   const [activeChartTab, setActiveChartTab] = useState<'current' | 'predictive'>('current');
   const [collapsedOrders, setCollapsedOrders] = useState<Set<string>>(new Set());
@@ -268,12 +247,19 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   const [flagReasonInput, setFlagReasonInput] = useState<string>('');
   const [flagError, setFlagError] = useState<string | null>(null);
 
-  // Dictation states
-  const [dictatingOrderId, setDictatingOrderId] = useState<string | null>(null);
-  const [isDictating, setIsDictating] = useState<boolean>(false);
-  const [dictatedText, setDictatedText] = useState<string>('');
-  const [noteError, setNoteError] = useState<string | null>(null);
-  const [speechRecInstance, setSpeechRecInstance] = useState<any>(null);
+  // Dictation hook
+  const {
+    dictatingOrderId,
+    isDictating,
+    dictatedText,
+    setDictatedText,
+    noteError,
+    startDictation,
+    cancelDictation,
+    stopRecordingAndParse,
+    saveDictatedNote,
+    clearQuickNote,
+  } = useKdsDictation({ onUpdateQuickNotes });
 
   const isMountedRef = useRef<boolean>(true);
   useEffect(() => {
@@ -282,15 +268,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
       stopSpeech();
     };
   }, [stopSpeech]);
-
-  // Cleanup Dictation on unmount
-  useEffect(() => {
-    return () => {
-      if (speechRecInstance) {
-        try { speechRecInstance.stop(); } catch {}
-      }
-    };
-  }, [speechRecInstance]);
 
   // Auto-scroll toggle
   const [autoScrollEnabled, setAutoScrollEnabled] = useState<boolean>(() => {
@@ -326,18 +303,16 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   const lastOvertimeBeepRef = useRef<number>(0);
 
   useEffect(() => {
-    // Only check active orders
     const lateCount = orders.filter((o) => {
       if (!['pending', 'pending_kitchen_verification', 'preparing'].includes(o.status)) return false;
       const waitMins = (Date.now() - new Date(o.createdAt).getTime()) / 60000;
-      return waitMins >= 30; // 30 mins threshold
+      return waitMins >= 30;
     }).length;
 
     setOvertimeCount(lateCount);
 
     if (lateCount > 0) {
       const now = Date.now();
-      // Cooldown: 60 seconds
       if (now - lastOvertimeBeepRef.current > 60000) {
         lastOvertimeBeepRef.current = now;
         playOvertimeBeepSound();
@@ -444,6 +419,14 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     }
   }, [processingOrderIds, onUpdateOrderStatus, notifyStatusChange]);
 
+  // Swipe-to-Complete drag hook (no stale closure on handleStatusChange)
+  const {
+    dragStates,
+    handleCardTouchStart,
+    handleCardTouchMove,
+    handleCardTouchEnd,
+  } = useKdsSwipeComplete({ onComplete: handleStatusChange });
+
   const handleItemStatusToggle = useCallback(async (
     orderId: string,
     itemId: string,
@@ -461,10 +444,8 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
       setFlaggingOrderId(orderId);
       setFlagReasonInput('');
       setFlagError(null);
-    } else {
-      if (onToggleOrderFlag) {
-        await onToggleOrderFlag(orderId, false, '');
-      }
+    } else if (onToggleOrderFlag) {
+      await onToggleOrderFlag(orderId, false, '');
     }
   }, [onToggleOrderFlag]);
 
@@ -481,160 +462,10 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     setFlagError(null);
   }, [flagReasonInput, onToggleOrderFlag]);
 
-  // Dictation helpers
-  const startDictation = useCallback((orderId: string) => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setDictatingOrderId(orderId);
-      setNoteError('此瀏覽器未支援語音辨識，請手動鍵入。');
-      setIsDictating(false);
-      return;
-    }
-
-    try {
-      const recognition = new SpeechRecognition();
-      recognition.lang = 'zh-TW';
-      recognition.continuous = false;
-      recognition.interimResults = true;
-
-      recognition.onstart = () => {
-        setIsDictating(true);
-        setNoteError(null);
-      };
-
-      recognition.onresult = (event: any) => {
-        const transcript = Array.from(event.results)
-          .map((result: any) => result[0].transcript)
-          .join('');
-        setDictatedText(transcript);
-      };
-
-      recognition.onerror = (event: any) => {
-        setNoteError(`語音識別異常: ${event.error}`);
-        setIsDictating(false);
-      };
-
-      recognition.onend = () => {
-        setIsDictating(false);
-      };
-
-      setSpeechRecInstance(recognition);
-      setDictatingOrderId(orderId);
-      setDictatedText('');
-      recognition.start();
-    } catch (e: any) {
-      setDictatingOrderId(orderId);
-      setNoteError(`無法啟動麥克風: ${e.message}`);
-      setIsDictating(false);
-    }
-  }, []);
-
-  const cancelDictation = useCallback(() => {
-    if (speechRecInstance) {
-      try {
-        speechRecInstance.stop();
-      } catch {}
-    }
-    setDictatingOrderId(null);
-    setIsDictating(false);
-    setDictatedText('');
-    setNoteError(null);
-  }, [speechRecInstance]);
-
-  const stopRecordingAndParse = useCallback(() => {
-    if (speechRecInstance) {
-      try {
-        speechRecInstance.stop();
-      } catch {}
-    }
-    setIsDictating(false);
-  }, [speechRecInstance]);
-
-  const saveDictatedNote = useCallback(async (orderId: string) => {
-    if (onUpdateQuickNotes && dictatedText.trim()) {
-      await onUpdateQuickNotes(orderId, dictatedText.trim());
-    }
-    cancelDictation();
-  }, [onUpdateQuickNotes, dictatedText, cancelDictation]);
-
-  const clearQuickNote = useCallback(async (orderId: string) => {
-    if (onUpdateQuickNotes) {
-      await onUpdateQuickNotes(orderId, '');
-    }
-  }, [onUpdateQuickNotes]);
-
-  // Urgency and wait time calculations
-  const getUrgencyText = useCallback((dateStr: string) => {
-    const orderTime = new Date(dateStr).getTime();
-    const diffMins = Math.floor((Date.now() - orderTime) / 60000);
-
-    if (diffMins < 20) {
-      return { text: '剛下單 (New)', style: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' };
-    } else if (diffMins < 30) {
-      return { text: '備餐中 (Cooking)', style: 'bg-amber-500/10 text-[#E5B453] border-amber-500/20' };
-    } else {
-      return { text: '嚴重超時！(Overtime)', style: 'bg-red-500/15 text-red-400 border-red-500/30 animate-pulse' };
-    }
-  }, []);
-
-  const getElapsedTime = useCallback((dateStr: string) => {
-    const orderTime = new Date(dateStr).getTime();
-    const diffSecs = Math.max(0, Math.floor((Date.now() - orderTime) / 1000));
-    const mins = Math.floor(diffSecs / 60);
-    const secs = diffSecs % 60;
-
-    let style = 'bg-white/5 text-zinc-300 border-white/10';
-    if (mins >= 30) {
-      style = 'bg-red-500/20 text-red-400 border-red-500/40 animate-pulse font-extrabold';
-    } else if (mins >= 20) {
-      style = 'bg-amber-500/15 text-amber-300 border-amber-500/30 font-bold';
-    }
-
-    return {
-      mins,
-      text: `${mins}分 ${secs.toString().padStart(2, '0')}秒`,
-      style,
-    };
-  }, []);
-
-  const getTableOccupancyElapsedTime = useCallback((tableNumber: string) => {
-    const tableOrders = deferredOrders.filter(
-      (o) => o.tableNumber === tableNumber && (o.status === 'pending' || o.status === 'pending_kitchen_verification' || o.status === 'preparing')
-    );
-    if (tableOrders.length === 0) return null;
-
-    const sorted = [...tableOrders].sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    );
-    const oldest = sorted[0];
-    const diffMins = Math.floor((Date.now() - new Date(oldest.createdAt).getTime()) / 60000);
-
-    let style = 'text-zinc-300 border-white/10 bg-white/5';
-    if (diffMins >= 45) {
-      style = 'text-red-400 border-red-500/40 bg-red-500/15 animate-pulse font-extrabold';
-    } else if (diffMins >= 25) {
-      style = 'text-amber-300 border-amber-500/30 bg-amber-500/10 font-bold';
-    }
-
-    return {
-      minutes: diffMins,
-      text: `${diffMins} 分鐘`,
-      style,
-      oldestOrderId: oldest.id,
-      orderCount: tableOrders.length,
-    };
-  }, [deferredOrders]);
-
-  const isOrderLateForPrepTime = (order: Order) => {
-    const currentWaitMins = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
-    const limitMins = 30; // updated to 30 mins fixed threshold
-    return {
-      isLate: currentWaitMins > limitMins && order.status !== 'completed' && order.status !== 'cancelled',
-      currentWaitMins,
-      limitMins,
-    };
-  };
+  const getTableOccupancyElapsedTime = useCallback(
+    (tableNumber: string) => getKdsTableOccupancyElapsedTime(tableNumber, deferredOrders),
+    [deferredOrders]
+  );
 
   // Filtered orders
   const filteredOrders = useMemo(() => {
@@ -735,27 +566,14 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     });
   }, [hourlyData]);
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-[#121212] border border-[#E5B453]/40 p-2.5 rounded-lg shadow-xl text-xs font-mono">
-          <p className="text-white font-bold">{label}</p>
-          <p className="text-[#E5B453] mt-1">訂單量: {payload[0].value} 筆</p>
-        </div>
-      );
-    }
-    return null;
-  };
-
   return (
     <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 p-4 lg:p-6 select-none" id="kds-root-workspace" onClick={unlockAudioContext}>
-      {/* Quick View Modal */}
       <KdsQuickViewModal
         quickViewOrder={quickViewOrder}
         setQuickViewOrder={setQuickViewOrder}
         currentLang={currentLang}
         t={t}
-        getElapsedTime={getElapsedTime}
+        getElapsedTime={getKdsElapsedTime}
         operatingHours={operatingHours}
         getTableOccupancyElapsedTime={getTableOccupancyElapsedTime}
         orders={deferredOrders}
@@ -764,16 +582,12 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
         handleItemStatusToggle={handleItemStatusToggle}
       />
 
-      {/* Print Confirmation Dialog */}
       <KdsPrintConfirmModal
         printConfirmData={printConfirmData}
         setPrintConfirmData={setPrintConfirmData}
       />
 
-      {/* Main Culinary Tickets Workspace */}
       <div className="xl:col-span-3 space-y-5" ref={kdsHeaderRef}>
-        
-        {/* Global Overtime Alert Banner */}
         {overtimeCount > 0 && (
           <div className="bg-red-950/80 border-2 border-red-500 rounded-xl p-3 flex items-center justify-between shadow-[0_0_20px_rgba(239,68,68,0.4)] animate-red-breathing-glow">
             <div className="flex items-center gap-3">
@@ -790,7 +604,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
           </div>
         )}
 
-        {/* Header Controls & Filter */}
         <KdsHeader
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -819,7 +632,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
           claimAudioLeader={claimAudioLeader}
         />
 
-        {/* View Mode Router */}
         <div aria-label="訂單/餐點列表" className="min-h-[300px]">
           {filteredOrders.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64 bg-black/20 border border-white/5 rounded-xl text-white/40">
@@ -832,7 +644,7 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
               mergedDishes={mergedDishes}
               currentLang={currentLang}
               t={t}
-              getElapsedTime={getElapsedTime}
+              getElapsedTime={getKdsElapsedTime}
               operatingHours={operatingHours}
               setQuickViewOrder={setQuickViewOrder}
             />
@@ -854,11 +666,10 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
                   handleCardTouchStart={handleCardTouchStart}
                   handleCardTouchMove={handleCardTouchMove}
                   handleCardTouchEnd={handleCardTouchEnd}
-                  getUrgencyText={getUrgencyText}
-                  getElapsedTime={getElapsedTime}
+                  getUrgencyText={getKdsUrgencyText}
+                  getElapsedTime={getKdsElapsedTime}
                   getTableOccupancyElapsedTime={getTableOccupancyElapsedTime}
-                  isOrderLateForPrepTime={isOrderLateForPrepTime}
-
+                  isOrderLateForPrepTime={isKdsOrderLateForPrepTime}
                   collapsedOrders={collapsedOrders}
                   toggleOrderCollapse={toggleOrderCollapse}
                   editingOrderId={editingOrderId}
@@ -895,7 +706,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
           )}
         </div>
 
-        {/* Progress & Hourly Analytics Bar Chart */}
         <KdsHourlyChart
           activeChartTab={activeChartTab}
           setActiveChartTab={setActiveChartTab}
@@ -907,7 +717,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
         />
       </div>
 
-      {/* Sidebar: Emergency Pause, Stock/Menu Management, and Receipt Printer */}
       <KdsStationSummary
         servicePaused={servicePaused}
         onToggleServicePause={onToggleServicePause}
@@ -929,93 +738,15 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
         setPrintConfirmData={setPrintConfirmData}
       />
 
-      {/* ⚠️ KDS Mutex Lock: 廚房角色已被佔用確認彈窗 (Conflict Occupied Modal) */}
-      {showOccupiedModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#18181b] border-2 border-amber-500/70 rounded-2xl p-6 max-w-md w-full shadow-2xl shadow-amber-500/20 text-center animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/30 rounded-2xl mx-auto flex items-center justify-center text-amber-400 mb-4">
-              <ShieldAlert size={36} />
-            </div>
-            <h3 className="text-xl font-black text-white font-serif mb-2">
-              廚房主控權限已被佔用
-            </h3>
-            <p className="text-xs text-white/70 leading-relaxed mb-4">
-              目前已有另一台平板（設備識別：<span className="font-mono text-amber-400 bg-black/40 px-1.5 py-0.5 rounded">{occupiedDeviceId}</span>）登入為【廚房】角色。
-              <br /><br />
-              全店僅允許單一設備擔任廚房主控台以確保備餐進度一致。請問是否確認強制收回主控權並登出該裝置？
-            </p>
-            <div className="flex space-x-3 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowOccupiedModal(false);
-                  executeRoleSwitch('staff');
-                }}
-                className="flex-1 py-3 bg-white/10 hover:bg-white/15 text-white/80 font-bold rounded-xl text-xs transition cursor-pointer"
-              >
-                取消（保持店員模式）
-              </button>
-              <button
-                type="button"
-                onClick={() => executeRoleSwitch('kitchen', true)}
-                className="flex-1 py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-xs shadow-lg shadow-amber-500/25 transition cursor-pointer"
-              >
-                強制接管廚房
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 💤 System Idle Overlay */}
-      {isSystemIdle && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
-          <div className="bg-[#18181b] border-2 border-slate-700 rounded-2xl p-8 max-w-lg w-full shadow-2xl text-center animate-in fade-in zoom-in-95 duration-300">
-            <div className="w-20 h-20 bg-slate-800 rounded-full mx-auto flex items-center justify-center text-slate-400 mb-6 shadow-inner">
-              <Moon size={40} className="animate-pulse" />
-            </div>
-            <h3 className="text-2xl font-black text-white font-serif mb-3 tracking-wide">
-              系統休眠中 (System Idle)
-            </h3>
-            <p className="text-sm text-slate-400 leading-relaxed mb-8">
-              為節省雲端資源與資料庫流量，系統已暫停自動同步。<br />
-              (Firebase sync paused to conserve resources)
-            </p>
-            <button
-              type="button"
-              className="w-full py-4 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-black rounded-xl text-lg shadow-[0_0_20px_rgba(249,115,22,0.3)] transition-all active:scale-95 cursor-pointer"
-            >
-              點擊任意處喚醒 (Tap Anywhere to Resume)
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 🚨 KDS Mutex Lock: 廚房角色遭接管強制登出通知 (Preempted Notification Modal) */}
-      {isKitchenPreempted && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#18181b] border-2 border-red-500/70 rounded-2xl p-6 max-w-md w-full shadow-2xl shadow-red-500/20 text-center animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-16 h-16 bg-red-500/10 border border-red-500/30 rounded-2xl mx-auto flex items-center justify-center text-red-400 mb-4 animate-bounce">
-              <LogOut size={36} />
-            </div>
-            <h3 className="text-xl font-black text-white font-serif mb-2">
-              廚房主控權限已轉移
-            </h3>
-            <p className="text-xs text-white/70 leading-relaxed mb-6">
-              另一台平板已接管全店唯一的【廚房】主控角色。
-              <br /><br />
-              系統已自動將本裝置切換為【店員對齊模式】，您仍可查看看板並執行劃線，資料將隨時以廚房主畫面最新進度自動對齊。
-            </p>
-            <button
-              type="button"
-              onClick={dismissPreemptedAlert}
-              className="w-full py-3.5 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-400 hover:to-rose-500 text-white font-black rounded-xl text-xs shadow-lg shadow-red-500/25 transition cursor-pointer"
-            >
-              我知道了，切換為店員模式
-            </button>
-          </div>
-        </div>
-      )}
+      <KdsStatusOverlays
+        showOccupiedModal={showOccupiedModal}
+        occupiedDeviceId={occupiedDeviceId}
+        setShowOccupiedModal={setShowOccupiedModal}
+        executeRoleSwitch={executeRoleSwitch}
+        isSystemIdle={isSystemIdle}
+        isKitchenPreempted={isKitchenPreempted}
+        dismissPreemptedAlert={dismissPreemptedAlert}
+      />
     </div>
   );
 };

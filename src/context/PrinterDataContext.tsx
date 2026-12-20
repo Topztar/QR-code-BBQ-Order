@@ -5,7 +5,6 @@ import { printViaBridge, normalizePort, DEFAULT_POS_BRIDGE_URL } from '../lib/po
 
 export interface PrinterDataContextType {
   printerIp: string;
-  setPrinterIp: React.Dispatch<React.SetStateAction<string>>;
   printLogs: any[];
   setPrintLogs: React.Dispatch<React.SetStateAction<any[]>>;
   handleUpdatePrinterIp: (ip: string) => Promise<{ success: boolean; error?: string }>;
@@ -244,7 +243,6 @@ export function PrinterDataProvider({ children, activeTab }: ProviderProps) {
 
   const value = useMemo<PrinterDataContextType>(() => ({
     printerIp,
-    setPrinterIp,
     printLogs,
     setPrintLogs,
     handleUpdatePrinterIp,
@@ -264,7 +262,6 @@ export function usePrinterData(): PrinterDataContextType {
   if (!context) {
     return {
       printerIp: '',
-      setPrinterIp: () => {},
       printLogs: [],
       setPrintLogs: () => {},
       handleUpdatePrinterIp: async () => ({ success: false }),

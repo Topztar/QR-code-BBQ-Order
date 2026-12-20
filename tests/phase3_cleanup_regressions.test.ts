@@ -229,7 +229,7 @@ describe('Phase 3 Cleanup & Hardening Anti-Regression Suite', () => {
     expect(store.checkouts['TX-ORD-1']).toBeDefined();
   });
 
-  it('enforces 5-strike lockout on POST /staff/pin/check-path and atomic increment on POST /takeout/scan', async () => {
+  it('decommissions legacy pin endpoints, enforces 5-strike lockout on POST /staff/pin/verify, and atomically increments POST /takeout/scan', async () => {
     const salt = process.env.PIN_SALT || 'sabay-bbq-secure-salt-2026';
     const staffPinHash = crypto.createHash('sha256').update(`070718:${salt}`).digest('hex');
     const { db, store } = createStrictReadBeforeWriteFirestore({
@@ -249,6 +249,15 @@ describe('Phase 3 Cleanup & Hardening Anti-Regression Suite', () => {
       createRateLimiter: () => (_req, _res, next) => next(),
       sendErrorResponse: (res, err) => res.status(500).json({ error: String(err) }),
     });
+
+    // Confirm legacy decommissioned PIN endpoints are absent
+    const registeredPaths: string[] = app._router.stack
+      .filter((l: any) => l.route)
+      .flatMap((l: any) => (Array.isArray(l.route.path) ? l.route.path : [l.route.path]));
+    expect(registeredPaths).not.toContain('/api/staff/pin/check-path');
+    expect(registeredPaths).not.toContain('/staff/pin/check-path');
+    expect(registeredPaths).not.toContain('/api/staff/pin/value');
+    expect(registeredPaths).not.toContain('/staff/pin/value');
 
     const invoke = (routePath: string, body: any = {}) =>
       new Promise<{ status: number; body: any }>((resolve) => {
@@ -276,11 +285,11 @@ describe('Phase 3 Cleanup & Hardening Anti-Regression Suite', () => {
       });
 
     for (let i = 1; i <= 4; i++) {
-      const r = await invoke('/api/staff/pin/check-path', { pathPin: '000000' });
-      expect(r.status).toBe(200);
-      expect(r.body.valid).toBe(false);
+      const r = await invoke('/api/staff/pin/verify', { pin: '000000' });
+      expect(r.status).toBe(400);
+      expect(r.body.success).toBe(false);
     }
-    const fifth = await invoke('/api/staff/pin/check-path', { pathPin: '000000' });
+    const fifth = await invoke('/api/staff/pin/verify', { pin: '000000' });
     expect(fifth.status).toBe(429);
     expect(fifth.body.locked).toBe(true);
     expect(store.secrets.credentials.lockedUntil).toBeGreaterThan(Date.now());

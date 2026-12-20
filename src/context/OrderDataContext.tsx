@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo, ReactNode } from 'react';
-import { Order, MenuItem, TableConfig, OrderStatus, KdsSession } from '../types';
+import { Order, MenuItem, TableConfig, OrderStatus } from '../types';
 
 import { QueuedRequest } from '../lib/offlineQueue';
 import { useOrderSubmit, OrderDataPayload } from '../hooks/useOrderSubmit';
@@ -7,7 +7,14 @@ import { useLiveOrders } from '../hooks/useLiveOrders';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { useKdsMutexSession } from '../hooks/useKdsMutexSession';
 
-export interface OrderActionsContextType {
+export interface OrderDataContextType {
+  orders: Order[];
+  offlineQueue: QueuedRequest[];
+  isSyncing: boolean;
+  syncProgressMsg: string;
+  isNetworkOnline: boolean;
+  currentDeviceId: string;
+  isKitchenPreempted: boolean;
   handlePlaceOrder: (orderData: OrderDataPayload) => Promise<Order | null>;
   handleUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   handleToggleOrderItemComplete: (
@@ -61,18 +68,6 @@ export interface OrderActionsContextType {
   dismissPreemptedAlert: () => void;
 }
 
-export interface OrderDataContextType extends OrderActionsContextType {
-  orders: Order[];
-  offlineQueue: QueuedRequest[];
-  isSyncing: boolean;
-  syncProgressMsg: string;
-  isNetworkOnline: boolean;
-  kdsSession: KdsSession | null;
-  currentDeviceId: string;
-  isKitchenPreempted: boolean;
-}
-
-const OrderActionsContext = createContext<OrderActionsContextType | undefined>(undefined);
 const OrderDataContext = createContext<OrderDataContextType | undefined>(undefined);
 
 interface ProviderProps {
@@ -104,7 +99,6 @@ export function OrderDataProvider({
   } = useOfflineSync(onRefreshData);
 
   const {
-    kdsSession,
     currentDeviceId,
     isKitchenPreempted,
     handleClaimKitchenRole,
@@ -133,79 +127,56 @@ export function OrderDataProvider({
   );
   const { handlePlaceOrder } = useOrderSubmit(setOrders, menuItems);
 
-  const actionsValue = useMemo<OrderActionsContextType>(
-    () => ({
-      handlePlaceOrder,
-      handleUpdateOrderStatus,
-      handleToggleOrderItemComplete,
-      handleUpdateTableNumber,
-      handleUpdateQuickNotes,
-      handleToggleOrderFlag,
-      handleUpdateOrderItems,
-      handlePayOrder,
-      handleBulkPayOrders,
-      handleDeleteOrder,
-      handleForceSync,
-      handleClaimKitchenRole,
-      handleReleaseKitchenRole,
-      dismissPreemptedAlert,
-    }),
-    [
-      handlePlaceOrder,
-      handleUpdateOrderStatus,
-      handleToggleOrderItemComplete,
-      handleUpdateTableNumber,
-      handleUpdateQuickNotes,
-      handleToggleOrderFlag,
-      handleUpdateOrderItems,
-      handlePayOrder,
-      handleBulkPayOrders,
-      handleDeleteOrder,
-      handleForceSync,
-      handleClaimKitchenRole,
-      handleReleaseKitchenRole,
-      dismissPreemptedAlert,
-    ]
-  );
-
   const value = useMemo<OrderDataContextType>(
     () => ({
-      ...actionsValue,
       orders,
       offlineQueue,
       isSyncing,
       syncProgressMsg,
       isNetworkOnline,
-      kdsSession,
       currentDeviceId,
       isKitchenPreempted,
+      handlePlaceOrder,
+      handleUpdateOrderStatus,
+      handleToggleOrderItemComplete,
+      handleUpdateTableNumber,
+      handleUpdateQuickNotes,
+      handleToggleOrderFlag,
+      handleUpdateOrderItems,
+      handlePayOrder,
+      handleBulkPayOrders,
+      handleDeleteOrder,
+      handleForceSync,
+      handleClaimKitchenRole,
+      handleReleaseKitchenRole,
+      dismissPreemptedAlert,
     }),
     [
-      actionsValue,
       orders,
       offlineQueue,
       isSyncing,
       syncProgressMsg,
       isNetworkOnline,
-      kdsSession,
       currentDeviceId,
       isKitchenPreempted,
+      handlePlaceOrder,
+      handleUpdateOrderStatus,
+      handleToggleOrderItemComplete,
+      handleUpdateTableNumber,
+      handleUpdateQuickNotes,
+      handleToggleOrderFlag,
+      handleUpdateOrderItems,
+      handlePayOrder,
+      handleBulkPayOrders,
+      handleDeleteOrder,
+      handleForceSync,
+      handleClaimKitchenRole,
+      handleReleaseKitchenRole,
+      dismissPreemptedAlert,
     ]
   );
 
-  return (
-    <OrderActionsContext.Provider value={actionsValue}>
-      <OrderDataContext.Provider value={value}>{children}</OrderDataContext.Provider>
-    </OrderActionsContext.Provider>
-  );
-}
-
-export function useOrderActions(): OrderActionsContextType {
-  const context = useContext(OrderActionsContext);
-  if (!context) {
-    throw new Error('useOrderActions must be used within an OrderDataProvider');
-  }
-  return context;
+  return <OrderDataContext.Provider value={value}>{children}</OrderDataContext.Provider>;
 }
 
 export function useOrderData(): OrderDataContextType {

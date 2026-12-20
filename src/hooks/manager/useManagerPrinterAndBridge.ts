@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { PrinterConfig } from '../../types';
+import { PrintConfirmData } from '../../components/common/PrintConfirmModal';
 import { apiFetch } from '../../lib/api';
 import { safeStorage } from '../../lib/safeStorage';
 import {
@@ -20,7 +21,7 @@ export function useManagerPrinterAndBridge({
   printLogs: externalPrintLogs,
   refreshPrintLogs,
 }: UseManagerPrinterAndBridgeParams) {
-  const [, setPrintConfirmData] = useState<any>(null);
+  const [printConfirmData, setPrintConfirmData] = useState<PrintConfirmData | null>(null);
   const [localPrintLogs, setLocalPrintLogs] = useState<any[]>([]);
   const hasExternalPrintLogs = externalPrintLogs !== undefined;
   const printLogs = hasExternalPrintLogs ? externalPrintLogs : localPrintLogs;
@@ -248,6 +249,7 @@ export function useManagerPrinterAndBridge({
     printerSaveSuccess,
     printLogs,
     fetchPrintLogs,
+    printConfirmData,
     setPrintConfirmData,
     posBridgeUrl,
     setPosBridgeUrl,

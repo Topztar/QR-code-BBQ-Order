@@ -1,6 +1,7 @@
 
 import { TableConfig } from '../../../types';
 import { useModalEscape } from '../../../hooks/useModalEscape';
+import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 
 export interface TableSettingModalProps {
   isOpen: boolean;
@@ -67,6 +68,7 @@ export const TableSettingModal: React.FC<TableSettingModalProps> = ({
   if (!isOpen) return null;
 
   return (
+    <ModalErrorBoundary onClose={onClose}>
     <div
       role="dialog" aria-modal="true"
       className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 text-xs font-sans animate-fadeIn"
@@ -172,5 +174,6 @@ export const TableSettingModal: React.FC<TableSettingModalProps> = ({
         </div>
       </form>
     </div>
+    </ModalErrorBoundary>
   );
 };

@@ -1,6 +1,46 @@
 import express from 'express';
 import { calculateEarnedPoints, POINTS_CONFIG } from '@sabay/shared';
 import { createGetCachedSettings } from '../helpers';
+import { sanitizeString } from '../validators';
+
+function validateMemberCreateInput(body: any): {
+  isValid: boolean;
+  error?: string;
+  data?: { email: string; name: string; avatar?: string; balance: number; points: number };
+} {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { isValid: false, error: '無效的會員資料格式' };
+  }
+  const email = sanitizeString(body.email, 160).toLowerCase();
+  if (!email || !email.includes('@') || email.startsWith('@') || email.endsWith('@')) {
+    return { isValid: false, error: '請輸入有效的電子郵箱格式' };
+  }
+  const name = sanitizeString(body.name, 80);
+  if (!name) {
+    return { isValid: false, error: '請輸入有效的會員姓名' };
+  }
+  const avatar = body.avatar !== undefined && body.avatar !== null ? sanitizeString(body.avatar, 512) : undefined;
+
+  const rawBalance = body.balance !== undefined && body.balance !== '' ? Number(body.balance) : 0;
+  const rawPoints = body.points !== undefined && body.points !== '' ? Number(body.points) : 0;
+  if (!Number.isFinite(rawBalance) || rawBalance < 0) {
+    return { isValid: false, error: '會員儲值金餘額必須為大於或等於零的有效數值' };
+  }
+  if (!Number.isFinite(rawPoints) || rawPoints < 0) {
+    return { isValid: false, error: '會員點數必須為大於或等於零的有效數值' };
+  }
+
+  return {
+    isValid: true,
+    data: {
+      email,
+      name,
+      ...(avatar ? { avatar } : {}),
+      balance: Math.floor(rawBalance),
+      points: Math.floor(rawPoints),
+    },
+  };
+}
 
 export function registerMembersRoutes(app: express.Application, ctx: any) {
   const { db, requireStaffAuth, sendErrorResponse } = ctx;
@@ -19,6 +59,50 @@ export function registerMembersRoutes(app: express.Application, ctx: any) {
       res.json(members);
     } catch (err) {
       sendErrorResponse(res, err, '取得會員列表失敗');
+    }
+  });
+
+  // POST /members — create-if-absent member record (never overwrites existing authoritative server balance/points)
+  post('/members', requireStaffAuth, async (req: express.Request, res: express.Response) => {
+    const validation = validateMemberCreateInput(req.body);
+    if (!validation.isValid || !validation.data) {
+      return res.status(400).json({ error: validation.error || '無效的會員資料' });
+    }
+    const { email, name, avatar, balance, points } = validation.data;
+    const docRef = membersRef.doc(email);
+
+    try {
+      const outcome = await db.runTransaction(async (t: any) => {
+        const doc = await t.get(docRef);
+        if (doc.exists) {
+          const existingData = doc.data() || {};
+          return { created: false as const, member: { email, ...existingData } };
+        }
+        const now = Date.now();
+        const newMember: Record<string, any> = {
+          id: Buffer.from(email, 'utf8').toString('base64'),
+          email,
+          name,
+          ...(avatar ? { avatar } : {}),
+          balance,
+          points,
+          createdAt: now,
+          updatedAt: now,
+        };
+        if (typeof t.create === 'function') {
+          t.create(docRef, newMember);
+        } else {
+          t.set(docRef, newMember);
+        }
+        return { created: true as const, member: newMember };
+      });
+
+      if (!outcome.created) {
+        return res.status(200).json({ success: true, created: false, member: outcome.member });
+      }
+      return res.status(201).json({ success: true, created: true, member: outcome.member });
+    } catch (err) {
+      sendErrorResponse(res, err, '建立會員失敗');
     }
   });
 

@@ -57,9 +57,6 @@ export interface CashierSlice {
   isAdjustingSurcharge: boolean;
   setIsAdjustingSurcharge: (val: boolean) => void;
   
-  cashierNewItemInput: string;
-  setCashierNewItemInput: (val: string) => void;
-  
   takeoutDetailModalOrder: Order | null;
   setTakeoutDetailModalOrder: (order: Order | null) => void;
   

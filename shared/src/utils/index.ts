@@ -64,3 +64,22 @@ export {
   getAvailableTakeoutPickupOptions,
   validateTakeoutPickupTime,
 } from './storeSchedule';
+
+export type {
+  PublicOrderSource,
+  MenuItemAvailabilityResult,
+  PriceReconciliationResult,
+  ReservationConflictInput,
+  ReservationConflictOptions,
+  ReservationConflictValidationResult,
+  KdsLeaseEvaluationResult,
+} from './ssotHelpers';
+export {
+  PUBLIC_ORDER_SOURCES,
+  isMenuItemAvailable,
+  computeIngredientDeductions,
+  buildPriceReconciliation,
+  maskPreservedForPublic,
+  validateReservationConflicts,
+  evaluateKdsLease,
+} from './ssotHelpers';
