@@ -150,23 +150,14 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     enabled: ttsEnabled,
   });
 
-  // 🍳 Mutex Lock & Role Session Management from OrderDataContext
+  // 🍳 Mutex Lock & Role Session Management (SSOT from OrderDataContext)
   const {
+    kdsRole,
     isKitchenPreempted,
     handleClaimKitchenRole,
     handleReleaseKitchenRole,
     dismissPreemptedAlert,
   } = useOrderData();
-
-  // Role: 'kitchen' vs 'staff'
-  const [kdsRole, setKdsRole] = useState<'kitchen' | 'staff'>(() => {
-    try {
-      const saved = safeStorage.getItem('kds-login-role');
-      return saved === 'staff' ? 'staff' : 'kitchen';
-    } catch {
-      return 'kitchen';
-    }
-  });
 
   // 💤 KDS Idle Timeout (30 minutes)
   const isSystemIdle = useIdleTimeout(
@@ -193,13 +184,9 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
         setShowOccupiedModal(true);
         return;
       }
-      setKdsRole('kitchen');
       setShowOccupiedModal(false);
-      try { safeStorage.setItem('kds-login-role', 'kitchen'); } catch (_) {}
     } else {
       await handleReleaseKitchenRole();
-      setKdsRole('staff');
-      try { safeStorage.setItem('kds-login-role', 'staff'); } catch (_) {}
     }
   }, [handleClaimKitchenRole, handleReleaseKitchenRole]);
 
@@ -207,20 +194,12 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     executeRoleSwitch(newRole, false);
   }, [executeRoleSwitch]);
 
-  // Initial claim on mount if default role is kitchen
+  // Initial claim on mount if role is kitchen (cooldown-protected in useKdsMutexSession)
   useEffect(() => {
     if (kdsRole === 'kitchen') {
       executeRoleSwitch('kitchen', false);
     }
   }, []);
-
-  // When preempted by another device, automatically demote local view to staff
-  useEffect(() => {
-    if (isKitchenPreempted && kdsRole === 'kitchen') {
-      setKdsRole('staff');
-      try { safeStorage.setItem('kds-login-role', 'staff'); } catch (_) {}
-    }
-  }, [isKitchenPreempted, kdsRole]);
 
   const [activeChartTab, setActiveChartTab] = useState<'current' | 'predictive'>('current');
   const [collapsedOrders, setCollapsedOrders] = useState<Set<string>>(new Set());

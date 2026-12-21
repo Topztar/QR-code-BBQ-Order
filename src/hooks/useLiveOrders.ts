@@ -16,7 +16,8 @@ export function useLiveOrders(
   currentDeviceId: string,
   isNetworkOnline: boolean,
   syncActive: boolean,
-  handleUpdateTableStatus: (id: string, updates: Partial<Omit<TableConfig, 'id' | 'qrCodeUrl'>>) => Promise<{ success: boolean }>
+  handleUpdateTableStatus: (id: string, updates: Partial<Omit<TableConfig, 'id' | 'qrCodeUrl'>>) => Promise<{ success: boolean }>,
+  kdsRole: 'kitchen' | 'staff' = 'kitchen'
 ) {
   const [orders, setOrders] = useState<Order[]>([]);
   const ordersRef = useRef(orders);
@@ -24,10 +25,10 @@ export function useLiveOrders(
     ordersRef.current = orders;
   }, [orders]);
 
-  const runtimeCtxRef = useRef({ activeTab, currentDeviceId, handleUpdateTableStatus });
+  const runtimeCtxRef = useRef({ activeTab, kdsRole, currentDeviceId, handleUpdateTableStatus });
   useEffect(() => {
-    runtimeCtxRef.current = { activeTab, currentDeviceId, handleUpdateTableStatus };
-  }, [activeTab, currentDeviceId, handleUpdateTableStatus]);
+    runtimeCtxRef.current = { activeTab, kdsRole, currentDeviceId, handleUpdateTableStatus };
+  }, [activeTab, kdsRole, currentDeviceId, handleUpdateTableStatus]);
 
   const recentStatusTransitionsRef = useRef<Map<string, RecentOrderTransition>>(new Map());
   const pendingMutationsRef = useRef<Map<string, number>>(new Map());

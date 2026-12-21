@@ -1,0 +1,21 @@
+[
+  {
+    "name": "delete-old-gcf-images",
+    "action": {
+      "type": "Delete"
+    },
+    "condition": {
+      "tagState": "ANY",
+      "olderThan": "7d"
+    }
+  },
+  {
+    "name": "keep-latest-2-versions",
+    "action": {
+      "type": "Keep"
+    },
+    "mostRecentVersions": {
+      "keepCount": 2
+    }
+  }
+]

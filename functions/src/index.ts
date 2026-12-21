@@ -2,7 +2,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { onDocumentWritten, onDocumentUpdated, onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { sendReservationNotifications, sendOrderNotification } from './services/notification';
 import { archiveSettledOrders } from './services/orderArchival';
-import { createGetCachedNotificationSettings } from './helpers';
+import { createGetCachedNotificationSettings, markStoreStatusSummaryDirty } from './helpers';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import * as admin from 'firebase-admin';
@@ -220,6 +220,20 @@ export const onMenuItemWritten = onDocumentWritten({
     if (beforeData) {
       await cleanupMenuImages(beforeData, afterData, storageBucket);
     }
+
+    // Keep single-doc settings/store_status_summary fresh when availability/inventory fields change
+    const availabilityChanged =
+      !beforeData ||
+      !afterData ||
+      beforeData.available !== afterData.available ||
+      beforeData.soldOutType !== afterData.soldOutType ||
+      beforeData.soldOutDate !== afterData.soldOutDate ||
+      beforeData.trackInventory !== afterData.trackInventory ||
+      beforeData.inventoryCount !== afterData.inventoryCount;
+
+    if (availabilityChanged) {
+      await markStoreStatusSummaryDirty(db);
+    }
   } catch (error: any) {
     console.error(`[Firestore Trigger Error] onMenuItemWritten failed for menuId: ${event.params.menuId}`, error);
   }
@@ -266,6 +280,7 @@ export const reconcileDailySoldOut = onSchedule(
       });
 
       await batch.commit();
+      await markStoreStatusSummaryDirty(db);
       console.log(`[Reconciler] Reset ${querySnap.size} daily sold-out items to available.`);
     } catch (err) {
       console.error('[Reconciler] Failed to reset daily sold-out items:', err);

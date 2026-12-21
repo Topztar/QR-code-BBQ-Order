@@ -392,6 +392,9 @@ export function validateReservationConflicts(
   return { isValid: true };
 }
 
+export const KDS_LEASE_DURATION_MS = 150_000;
+export const KDS_HEARTBEAT_INTERVAL_MS = 60_000;
+
 export interface KdsLeaseEvaluationResult {
   allowed: boolean;
   isOccupiedByOther: boolean;
@@ -402,14 +405,49 @@ export interface KdsLeaseEvaluationResult {
 }
 
 /**
- * Pure evaluator for KDS kitchen-role mutex lease claims & renewals (`default 75_000` ms).
+ * Pure check for whether a KDS kitchen-role lease is actively held by another device/tab
+ * and has NOT expired. Used by both frontend onSnapshot preemption guards and tests.
+ */
+export function isKdsLeaseActiveByOther(
+  session: KdsSession | null | undefined,
+  selfDeviceId: string,
+  nowMs: number = Date.now(),
+  leaseDurationMs: number = KDS_LEASE_DURATION_MS
+): boolean {
+  if (!session || typeof session.activeKitchenDeviceId !== 'string' || !session.activeKitchenDeviceId) {
+    return false;
+  }
+  if (session.activeKitchenDeviceId === selfDeviceId) {
+    return false;
+  }
+
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (typeof session.leaseExpiresAt === 'string' && session.leaseExpiresAt) {
+    const expiresMs = new Date(session.leaseExpiresAt).getTime();
+    if (Number.isFinite(expiresMs)) {
+      return expiresMs > safeNow;
+    }
+  }
+
+  const lastHeartbeatMs =
+    typeof session.lastHeartbeat === 'string' && session.lastHeartbeat
+      ? new Date(session.lastHeartbeat).getTime()
+      : 0;
+  if (!Number.isFinite(lastHeartbeatMs) || lastHeartbeatMs <= 0) {
+    return false;
+  }
+  return safeNow - lastHeartbeatMs <= leaseDurationMs;
+}
+
+/**
+ * Pure evaluator for KDS kitchen-role mutex lease claims & renewals (`default 150_000` ms).
  */
 export function evaluateKdsLease(
   currentDoc: any,
   deviceId: string,
   nowMs: number,
   force: boolean = false,
-  leaseDurationMs: number = 75_000
+  leaseDurationMs: number = KDS_LEASE_DURATION_MS
 ): KdsLeaseEvaluationResult {
   const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
   const nowIso = new Date(safeNow).toISOString();

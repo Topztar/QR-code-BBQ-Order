@@ -93,9 +93,9 @@ export function useStoreSchedule(
     setNextTransitionAtMs(resolvedTransition);
   };
 
-  const refreshStoreStatus = async (force: boolean = false) => {
+  const refreshStoreStatus = async (force: boolean = false, minIntervalMs: number = 15000) => {
     const now = Date.now();
-    if (!force && now - lastStoreStatusRefreshRef.current < 15000) {
+    if (!force && now - lastStoreStatusRefreshRef.current < minIntervalMs) {
       return;
     }
     lastStoreStatusRefreshRef.current = now;

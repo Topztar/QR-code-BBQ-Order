@@ -341,7 +341,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
           }
           applyMembersConfig(publicSettingsData.membersConfig);
         }
-        void schedule.refreshStoreStatus(false);
+        void schedule.refreshStoreStatus(false, 30_000);
       }
     } catch (err: any) {
       console.warn('[Sabay Sync] Fetch error, attempting offline data fallback:', err);
@@ -376,7 +376,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
         if (schedule.hasLoadedScheduleRef.current) {
           schedule.recalculateScheduleLocally();
         }
-        void schedule.refreshStoreStatus(false);
+        void schedule.refreshStoreStatus(false, 30_000);
       }
     };
     window.addEventListener('sabay_auth_changed', handleAuthChanged);

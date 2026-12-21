@@ -1,5 +1,5 @@
 import express from 'express';
-import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents, isMenuItemAvailable, maskPreservedForPublic } from '@sabay/shared';
+import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents, maskPreservedForPublic } from '@sabay/shared';
 import { Firestore } from 'firebase-admin/firestore';
 import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
@@ -8,12 +8,15 @@ import {
   evaluateStoreScheduleFromData,
   cachedMenu,
   cachedCategories,
+  cachedTablesData,
   cachedPublicBootstrap,
   cachedStaffBootstrap,
   cachedStoreStatusMenu,
+  STORE_STATUS_SUMMARY_DOC,
   CACHE_TTL_MS,
   setCachedMenu,
   setCachedCategories,
+  setCachedTablesData,
   setCachedPublicBootstrap,
   setCachedStaffBootstrap,
   setCachedStoreStatusMenu,
@@ -22,6 +25,7 @@ import {
   setCachedSettings,
   invalidatePublicBootstrapCache,
   invalidateTablesOnlyCache,
+  syncStoreStatusSummary,
   type BootstrapCacheEntry,
 } from '../helpers';
 import { verifyStaffToken } from '../auth';
@@ -44,6 +48,7 @@ export interface RouteContext {
 
 const BOOTSTRAP_CACHE_TTL_MS = 180 * 1000; // 3 minutes in-memory TTL to eliminate read storms
 const STAFF_BOOTSTRAP_CACHE_TTL_MS = 45 * 1000; // 45 seconds in-memory TTL for staff management portal
+const BOOTSTRAP_TABLES_CACHE_TTL_MS = 20 * 1000; // 20 seconds in-memory TTL reused across bootstrap & tables routes
 export const STORE_STATUS_CACHE_TTL_MS = 15 * 1000; // 15 seconds in-memory TTL to eliminate /api/store-status read storms
 
 function computeWeakEtag(payload: any): string {
@@ -249,17 +254,29 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
             return data;
           });
 
+      const tablesPromise: Promise<any[]> =
+        !wantsFresh && cachedTablesData && (nowMs - cachedTablesData.timestamp < BOOTSTRAP_TABLES_CACHE_TTL_MS)
+          ? Promise.resolve(cachedTablesData.data)
+          : db.collection('tables')
+              .select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'preservedSource', 'mergedWith')
+              .get()
+              .then((snap) => {
+                const rawTables = snap.docs.map((doc) => ({ ...(doc.data() as any) }));
+                setCachedTablesData({ data: rawTables, timestamp: nowMs });
+                return rawTables;
+              });
+
       const [
         processedCategories,
         rawProcessedItems,
-        tablesSnap,
+        rawTablesList,
         sysData,
         ingredientsSnap,
         reservationsSnap
       ] = await Promise.all([
         categoriesPromise,
         menuPromise,
-        db.collection('tables').select('id', 'qrCodeUrl', 'status', 'cleaningStartedAt', 'maxCapacity', 'positionX', 'positionY', 'preservedFor', 'preservedSource', 'mergedWith').get(),
+        tablesPromise,
         settingsPromise,
         isStaffRequest 
           ? db.collection('ingredients').select('id', 'name', 'stock', 'minThreshold', 'unit').get()
@@ -280,8 +297,8 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
             avifThumbnailUrl: sanitizePublicImageUrl(item.avifThumbnailUrl),
           }));
 
-      const tables = tablesSnap.docs.map(doc => {
-        const tb = { ...(doc.data() as any) };
+      const tables = rawTablesList.map((rawTb: any) => {
+        const tb = { ...rawTb };
         if (tb.status === 'cleaning') {
           let cleaningStartMs = tb.cleaningStartedAt ? new Date(tb.cleaningStartedAt).getTime() : 0;
           if (!cleaningStartMs || isNaN(cleaningStartMs)) {
@@ -405,36 +422,50 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
         ? db.collection('settings').doc('system').get().then(snap => snap.data() || {})
         : getCachedSettings();
 
-      let menuItemsPromise: Promise<any[]>;
-      if (!wantsFresh && cachedStoreStatusMenu && (nowMs - cachedStoreStatusMenu.timestamp < STORE_STATUS_CACHE_TTL_MS)) {
-        menuItemsPromise = Promise.resolve(cachedStoreStatusMenu.docs);
-      } else {
-        menuItemsPromise = db.collection('menu')
-          .select('id', 'available', 'soldOutType', 'soldOutDate', 'trackInventory', 'inventoryCount')
+      let soldOutItemIdsPromise: Promise<string[]>;
+      if (
+        !wantsFresh &&
+        cachedStoreStatusMenu &&
+        cachedStoreStatusMenu.dateStr === todayStr &&
+        nowMs - cachedStoreStatusMenu.timestamp < STORE_STATUS_CACHE_TTL_MS &&
+        Array.isArray(cachedStoreStatusMenu.soldOutItemIds)
+      ) {
+        soldOutItemIdsPromise = Promise.resolve(cachedStoreStatusMenu.soldOutItemIds);
+      } else if (!wantsFresh) {
+        soldOutItemIdsPromise = db
+          .collection('settings')
+          .doc(STORE_STATUS_SUMMARY_DOC)
           .get()
-          .then(snap => {
-            const rawDocs = snap.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
-            setCachedStoreStatusMenu({ docs: rawDocs, timestamp: nowMs });
-            return rawDocs;
+          .then(async (summarySnap) => {
+            const summaryData = summarySnap.exists ? (summarySnap.data() as any) : null;
+            if (
+              summaryData &&
+              summaryData.dateStr === todayStr &&
+              Array.isArray(summaryData.soldOutItemIds)
+            ) {
+              setCachedStoreStatusMenu({
+                docs: [],
+                soldOutItemIds: summaryData.soldOutItemIds,
+                dateStr: todayStr,
+                timestamp: nowMs,
+              });
+              return summaryData.soldOutItemIds as string[];
+            }
+            // Summary missing or date rolled over: rebuild once from menu collection (self-healing)
+            return syncStoreStatusSummary(db, todayStr);
           });
+      } else {
+        soldOutItemIdsPromise = syncStoreStatusSummary(db, todayStr);
       }
 
-      const [sysData, menuDocs] = await Promise.all([
+      const [sysData, soldOutItemIds] = await Promise.all([
         sysDataPromise,
-        menuItemsPromise
+        soldOutItemIdsPromise,
       ]);
 
       const schedule = evaluateStoreScheduleFromData(sysData, nowMs);
       const isOpen = schedule.isOpen;
       const servicePaused = schedule.isServicePaused;
-
-      // 提取目前真實售罄的品項 ID 清單
-      const soldOutItemIds: string[] = [];
-      for (const d of menuDocs) {
-        if (!isMenuItemAvailable(d, todayStr).available) {
-          soldOutItemIds.push(d.id);
-        }
-      }
 
       res.json({
         isOpen,

@@ -4,11 +4,12 @@ import {
   computeOrderStatusUpdates,
   computeOrderItemCompletionUpdates,
   evaluateKdsLease,
+  KDS_LEASE_DURATION_MS,
   type KdsSession,
 } from '@sabay/shared';
 import type { OrderRouteContext } from '../orders';
 
-const LEASE_DURATION_MS = 75 * 1000;
+const LEASE_DURATION_MS = KDS_LEASE_DURATION_MS;
 
 export function registerOrderKdsRoutes(app: express.Express, ctx: OrderRouteContext) {
   const { getLiveOrders, saveStateToDisk } = ctx;

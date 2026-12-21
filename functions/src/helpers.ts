@@ -1,6 +1,8 @@
 import {
   PRINTER_CONSTANTS,
   evaluateStoreSchedule,
+  getTaipeiTimeComponents,
+  isMenuItemAvailable,
   isStoreOpenFromSchedule,
   type StoreScheduleEvaluation,
 } from '@sabay/shared';
@@ -36,7 +38,8 @@ export let cachedServicePause: { data: any; timestamp: number } | null = null;
 export let cachedTablesData: { data: any; timestamp: number } | null = null;
 export let cachedPublicBootstrap: BootstrapCacheEntry | null = null;
 export let cachedStaffBootstrap: BootstrapCacheEntry | null = null;
-export let cachedStoreStatusMenu: { docs: any[]; timestamp: number } | null = null;
+export const STORE_STATUS_SUMMARY_DOC = 'store_status_summary';
+export let cachedStoreStatusMenu: { docs: any[]; soldOutItemIds?: string[]; dateStr?: string; timestamp: number } | null = null;
 let cachedNotificationSettings: { data: any; timestamp: number } | null = null;
 export const CACHE_TTL_MS = 60 * 1000; // 60 秒
 
@@ -47,8 +50,63 @@ export function setCachedServicePause(val: { data: any; timestamp: number } | nu
 export function setCachedTablesData(val: { data: any; timestamp: number } | null) { cachedTablesData = val; }
 export function setCachedPublicBootstrap(val: BootstrapCacheEntry | null) { cachedPublicBootstrap = val; }
 export function setCachedStaffBootstrap(val: BootstrapCacheEntry | null) { cachedStaffBootstrap = val; }
-export function setCachedStoreStatusMenu(val: { docs: any[]; timestamp: number } | null) { cachedStoreStatusMenu = val; }
+export function setCachedStoreStatusMenu(val: { docs: any[]; soldOutItemIds?: string[]; dateStr?: string; timestamp: number } | null) { cachedStoreStatusMenu = val; }
 export function setCachedNotificationSettings(val: { data: any; timestamp: number } | null) { cachedNotificationSettings = val; }
+
+/**
+ * Marks `settings/store_status_summary` dirty (0 reads, 1 lightweight write) and clears
+ * in-memory cache so the very next `/api/store-status` request on ANY Cloud Functions
+ * instance rebuilds fresh `soldOutItemIds` with strict Read-Your-Writes consistency,
+ * while avoiding N-way `menu` scan fan-out during batch updates.
+ */
+export async function markStoreStatusSummaryDirty(db: Firestore): Promise<void> {
+  setCachedStoreStatusMenu(null);
+  try {
+    await db.collection('settings').doc(STORE_STATUS_SUMMARY_DOC).set(
+      {
+        dateStr: '',
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('[StoreStatusSummary] Failed to mark summary dirty:', err);
+  }
+}
+
+/**
+ * Computes sold-out menu item IDs for the given Taipei date and persists the
+ * compact summary to `settings/store_status_summary` so `/api/store-status`
+ * reads 1 document instead of scanning the full `menu` collection.
+ */
+export async function syncStoreStatusSummary(
+  db: Firestore,
+  todayStrOverride?: string
+): Promise<string[]> {
+  const nowMs = Date.now();
+  const todayStr = todayStrOverride || getTaipeiTimeComponents(nowMs).dateStr;
+  const snap = await db.collection('menu')
+    .select('id', 'available', 'soldOutType', 'soldOutDate', 'trackInventory', 'inventoryCount')
+    .get();
+  const rawDocs = snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() as any) }));
+  const soldOutItemIds: string[] = [];
+  for (const d of rawDocs) {
+    if (!isMenuItemAvailable(d, todayStr).available) {
+      soldOutItemIds.push(d.id);
+    }
+  }
+  setCachedStoreStatusMenu({ docs: rawDocs, soldOutItemIds, dateStr: todayStr, timestamp: nowMs });
+  await db.collection('settings').doc(STORE_STATUS_SUMMARY_DOC).set(
+    {
+      soldOutItemIds,
+      dateStr: todayStr,
+      updatedAt: new Date(nowMs).toISOString(),
+      version: 1,
+    },
+    { merge: true }
+  );
+  return soldOutItemIds;
+}
 
 export function invalidateTablesCache() {
   cachedTablesData = null;

@@ -8,6 +8,7 @@ import {
   cleanupMenuImages,
 } from '../../helpers';
 import { invalidatePublicBootstrapCache } from '../bootstrap';
+import { markStoreStatusSummaryDirty } from '../../helpers';
 import type { MenuRouteContext, RouteRegister } from './images.routes';
 
 export function registerMenuDishesRoutes(
@@ -111,6 +112,9 @@ export function registerMenuDishesRoutes(
       };
       await db.collection('menu').doc(newItem.id).set(newItem);
       invalidatePublicBootstrapCache();
+      if (newItem.available === false || (newItem.trackInventory && Number(newItem.inventoryCount) <= 0)) {
+        await markStoreStatusSummaryDirty(db);
+      }
       res.status(201).json(newItem);
     } catch (error) {
       console.error('Error creating menu:', error);
@@ -198,6 +202,15 @@ export function registerMenuDishesRoutes(
 
       await docRef.set(data, { merge: true });
       invalidatePublicBootstrapCache();
+      if (
+        data.available !== undefined ||
+        data.soldOutType !== undefined ||
+        data.soldOutDate !== undefined ||
+        data.trackInventory !== undefined ||
+        data.inventoryCount !== undefined
+      ) {
+        await markStoreStatusSummaryDirty(db);
+      }
       res.json({ success: true, item: { ...oldData, ...data, id } });
     } catch (error) {
       console.error('Error updating menu:', error);
@@ -237,6 +250,7 @@ export function registerMenuDishesRoutes(
       }
 
       invalidatePublicBootstrapCache();
+      await markStoreStatusSummaryDirty(db);
       res.json({ success: true });
     } catch (error) {
       console.error('Error deleting menu:', error);
@@ -286,6 +300,7 @@ export function registerMenuDishesRoutes(
 
         await docRef.set(updateData, { merge: true });
         invalidatePublicBootstrapCache();
+        await markStoreStatusSummaryDirty(db);
         const updatedItem = { ...currentData, ...updateData };
         return res.json({ success: true, item: updatedItem, available: newAvailable });
       }

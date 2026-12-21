@@ -11,6 +11,7 @@ import {
   type OrderStatus,
 } from '@sabay/shared';
 import { invalidatePublicBootstrapCache } from '../bootstrap';
+import { markStoreStatusSummaryDirty } from '../../helpers';
 import { resolveOrderDocInTransaction } from './orders.repository';
 import { readDocsInTransaction } from './orders.submit.service';
 
@@ -24,7 +25,9 @@ export async function confirmOrderTransaction(
   items?: Array<{ dishId: string; quantity: number }>
 ) {
   const orderRef = db.collection('orders').doc(orderId);
-  return db.runTransaction(async (transaction) => {
+  let soldOutTriggered = false;
+  await db.runTransaction(async (transaction) => {
+    soldOutTriggered = false;
     const orderDoc = await transaction.get(orderRef);
     if (!orderDoc.exists) throw new Error(`Order ${orderId} not found`);
     const orderData = orderDoc.data();
@@ -50,6 +53,7 @@ export async function confirmOrderTransaction(
 
     for (const { ref, updates } of computeDishDeductions(dishDocs as any, qtyMap)) {
       transaction.update(ref, updates);
+      if (updates.available === false) soldOutTriggered = true;
     }
 
     transaction.update(orderRef, {
@@ -58,6 +62,11 @@ export async function confirmOrderTransaction(
       inventoryDeducted: true,
     });
   });
+
+  if (soldOutTriggered) {
+    invalidatePublicBootstrapCache();
+    await markStoreStatusSummaryDirty(db);
+  }
 }
 
 export async function updateOrderStatusTransaction(
@@ -66,10 +75,12 @@ export async function updateOrderStatusTransaction(
   status: OrderStatus
 ): Promise<{ id: string; status: OrderStatus }> {
   let inventoryTouched = false;
+  let soldOutTriggered = false;
   let resolvedId = id;
 
   await db.runTransaction(async (t) => {
     inventoryTouched = false;
+    soldOutTriggered = false;
     const { orderRef, doc } = await resolveOrderDocInTransaction(t, db, id);
     if (!doc.exists) throw new Error('Order not found');
     resolvedId = doc.id;
@@ -104,6 +115,7 @@ export async function updateOrderStatusTransaction(
     for (const { ref, updates } of computeDishDeductions(dishDocs as any, itemQuantities)) {
       t.update(ref, updates);
       inventoryTouched = true;
+      if (updates.available === false) soldOutTriggered = true;
     }
 
     const nowIso = new Date().toISOString();
@@ -117,6 +129,9 @@ export async function updateOrderStatusTransaction(
 
   if (inventoryTouched) {
     invalidatePublicBootstrapCache();
+    if (soldOutTriggered) {
+      await markStoreStatusSummaryDirty(db);
+    }
   }
 
   return { id: resolvedId, status };

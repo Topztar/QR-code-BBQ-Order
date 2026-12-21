@@ -20,6 +20,7 @@ interface UseOrderMutationsParams {
   ordersRef: MutableRefObject<Order[]>;
   runtimeCtxRef: MutableRefObject<{
     activeTab: string;
+    kdsRole: 'kitchen' | 'staff';
     currentDeviceId: string;
     handleUpdateTableStatus: (id: string, updates: Partial<Omit<TableConfig, 'id' | 'qrCodeUrl'>>) => Promise<{ success: boolean }>;
   }>;
@@ -128,7 +129,9 @@ export function useOrderMutations({
     });
 
     const modifier = {
-      role: (runtimeCtxRef.current.activeTab === 'kitchen' ? 'kitchen' : 'staff') as 'kitchen' | 'staff',
+      role: (runtimeCtxRef.current.activeTab === 'kitchen' && runtimeCtxRef.current.kdsRole === 'kitchen'
+        ? 'kitchen'
+        : 'staff') as 'kitchen' | 'staff',
       deviceId: runtimeCtxRef.current.currentDeviceId,
       timestamp: nowIso,
     };

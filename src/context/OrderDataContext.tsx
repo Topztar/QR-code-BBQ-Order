@@ -5,7 +5,7 @@ import { QueuedRequest } from '../lib/offlineQueue';
 import { useOrderSubmit, OrderDataPayload } from '../hooks/useOrderSubmit';
 import { useLiveOrders } from '../hooks/useLiveOrders';
 import { useOfflineSync } from '../hooks/useOfflineSync';
-import { useKdsMutexSession } from '../hooks/useKdsMutexSession';
+import { useKdsMutexSession, KdsRole } from '../hooks/useKdsMutexSession';
 
 export interface OrderDataContextType {
   orders: Order[];
@@ -14,6 +14,7 @@ export interface OrderDataContextType {
   syncProgressMsg: string;
   isNetworkOnline: boolean;
   currentDeviceId: string;
+  kdsRole: KdsRole;
   isKitchenPreempted: boolean;
   handlePlaceOrder: (orderData: OrderDataPayload) => Promise<Order | null>;
   handleUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
@@ -100,6 +101,7 @@ export function OrderDataProvider({
 
   const {
     currentDeviceId,
+    kdsRole,
     isKitchenPreempted,
     handleClaimKitchenRole,
     handleReleaseKitchenRole,
@@ -123,7 +125,8 @@ export function OrderDataProvider({
     currentDeviceId,
     isNetworkOnline,
     syncActive,
-    handleUpdateTableStatus
+    handleUpdateTableStatus,
+    kdsRole
   );
   const { handlePlaceOrder } = useOrderSubmit(setOrders, menuItems);
 
@@ -135,6 +138,7 @@ export function OrderDataProvider({
       syncProgressMsg,
       isNetworkOnline,
       currentDeviceId,
+      kdsRole,
       isKitchenPreempted,
       handlePlaceOrder,
       handleUpdateOrderStatus,
@@ -158,6 +162,7 @@ export function OrderDataProvider({
       syncProgressMsg,
       isNetworkOnline,
       currentDeviceId,
+      kdsRole,
       isKitchenPreempted,
       handlePlaceOrder,
       handleUpdateOrderStatus,

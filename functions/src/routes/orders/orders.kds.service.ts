@@ -1,7 +1,7 @@
 import { Firestore } from 'firebase-admin/firestore';
-import { evaluateKdsLease } from '@sabay/shared';
+import { evaluateKdsLease, KDS_LEASE_DURATION_MS } from '@sabay/shared';
 
-const LEASE_DURATION_MS = 75 * 1000;
+const LEASE_DURATION_MS = KDS_LEASE_DURATION_MS;
 
 export async function claimKdsKitchenRoleTransaction(
   db: Firestore,

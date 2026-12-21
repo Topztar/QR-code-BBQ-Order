@@ -81,5 +81,8 @@ export {
   buildPriceReconciliation,
   maskPreservedForPublic,
   validateReservationConflicts,
+  KDS_LEASE_DURATION_MS,
+  KDS_HEARTBEAT_INTERVAL_MS,
+  isKdsLeaseActiveByOther,
   evaluateKdsLease,
 } from './ssotHelpers';
