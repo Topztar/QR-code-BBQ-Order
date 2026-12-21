@@ -1,7 +1,7 @@
 import { PRINTER_CONSTANTS } from '@sabay/shared';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { resilientLazy } from '../lib/resilientLazy';
 import { Ingredient, Language, Category, TableConfig, Order, OrderStatus, Reservation, SoldOutType } from '../types';
 import { useDashboardStore } from '../stores/dashboard/useDashboardStore';
@@ -493,10 +493,14 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     setConfirmActionModal,
   });
 
-  // Fetch global option rules once on initial mount
+  // Lazily fetch global option rules once when entering tabs that consume them (options or menu/dish editor)
+  const hasFetchedGlobalRulesRef = useRef(false);
   useEffect(() => {
+    if (hasFetchedGlobalRulesRef.current) return;
+    if (activeSubTab !== 'options' && activeSubTab !== 'menu') return;
+    hasFetchedGlobalRulesRef.current = true;
     fetchGlobalRules();
-  }, [fetchGlobalRules]);
+  }, [activeSubTab, fetchGlobalRules]);
 
   // Modals triggers utilizing reactive Zustand hook dispatchers
   const triggerAddMenuItemMode = useCallback(() => { setEditingItem(null); setIsDishFormOpen(true); }, [setEditingItem, setIsDishFormOpen]);

@@ -1,6 +1,6 @@
 import express from 'express';
-import { Firestore, FieldValue } from 'firebase-admin/firestore';
-import { Bucket } from '@google-cloud/storage';
+import { FieldValue } from 'firebase-admin/firestore';
+import { createDualPrefixRouter, type RouteContext as BaseRouteContext } from './routeHelpers';
 import {
   VALID_ORDER_STATUSES,
   PUBLIC_ORDER_SOURCES,
@@ -49,15 +49,8 @@ import {
 
 export { computeDishDeductions, confirmOrderTransaction };
 
-type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
-
-export interface RouteContext {
-  db: Firestore;
-  storageBucket: Bucket;
-  requireStaffAuth: express.RequestHandler;
+export interface RouteContext extends BaseRouteContext {
   requireAppCheck: express.RequestHandler;
-  createRateLimiter: (max: number, windowMs: number, name: string) => express.RequestHandler;
-  sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
 }
 
 export function registerOrdersRoutes(app: express.Application, ctx: RouteContext) {
@@ -67,10 +60,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
   const ratingRateLimiter = createRateLimiter(15, 60 * 1000, '訂單評價');
   const historyRateLimiter = createRateLimiter(10, 60 * 1000, '歷史訂單查詢');
 
-  const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
-  const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
-  const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
-  const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
+  const { get, post, put, del } = createDualPrefixRouter(app);
 
   // 1. History Check
   get('/orders/history-check', historyRateLimiter, async (req, res) => {
@@ -132,7 +122,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       const logsDoc = await db.collection('settings').doc('logs').get();
       res.json(logsDoc.data()?.printLogs || []);
     } catch (error) {
-      res.status(500).send(error);
+      return sendErrorResponse(res, error, '無法取得列印紀錄');
     }
   });
 
@@ -141,7 +131,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       await db.collection('settings').doc('logs').set({ printLogs: [] }, { merge: true });
       res.json({ success: true });
     } catch (error) {
-      res.status(500).send(error);
+      return sendErrorResponse(res, error, '無法清除列印紀錄');
     }
   });
 
@@ -247,8 +237,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       if (error instanceof Error && error.message.startsWith('SOLDOUT:')) {
         return res.status(409).json({ error: error.message.replace('SOLDOUT:', '') });
       }
-      const msg = error instanceof Error ? error.message : String(error);
-      return res.status(500).json({ error: msg || '伺服器處理訂單發生異常，請重試' });
+      return sendErrorResponse(res, error, '伺服器處理訂單發生異常');
     }
   });
 
@@ -270,7 +259,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       if (error?.message === 'Order not found') {
         return res.status(404).json({ error: '找不到該訂單' });
       }
-      return res.status(500).send(error);
+      return sendErrorResponse(res, error, '更新訂單狀態失敗');
     }
   });
 
@@ -283,7 +272,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       await orderRef.update({ tableNumber });
       res.json({ id: orderRef.id, tableNumber });
     } catch (error) {
-      res.status(500).send(error);
+      return sendErrorResponse(res, error, '更新桌號失敗');
     }
   });
 
@@ -295,7 +284,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       await orderRef.update({ quickNotes });
       res.json({ id: orderRef.id, quickNotes });
     } catch (error) {
-      res.status(500).send(error);
+      return sendErrorResponse(res, error, '更新快速備註失敗');
     }
   });
 
@@ -307,7 +296,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       await orderRef.update({ isFlagged, flagReason });
       res.json({ id: orderRef.id, isFlagged, flagReason });
     } catch (error) {
-      res.status(500).send(error);
+      return sendErrorResponse(res, error, '更新訂單標記失敗');
     }
   });
 
@@ -329,7 +318,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       if (error?.message === 'Order not found') {
         return res.status(404).json({ error: 'Order not found' });
       }
-      return res.status(500).send(error);
+      return sendErrorResponse(res, error, '更新訂單品項失敗');
     }
   });
 
@@ -351,7 +340,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       if (error?.message === 'Order not found') {
         return res.status(404).json({ error: 'Order not found' });
       }
-      return res.status(500).send(error);
+      return sendErrorResponse(res, error, '結帳處理失敗');
     }
   });
 
@@ -382,8 +371,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
         checkoutId: validation.sanitizedData.checkoutRecord?.id,
       });
     } catch (error) {
-      console.error('[bulk-checkout error]', error);
-      return res.status(500).json({ error: '批次結帳處理失敗', details: error });
+      return sendErrorResponse(res, error, '批次結帳處理失敗');
     }
   });
 
@@ -400,7 +388,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       if (error?.message === 'Order not found') {
         return res.status(404).json({ error: '找不到該訂單' });
       }
-      return res.status(500).send(error);
+      return sendErrorResponse(res, error, '完成訂單失敗');
     }
   });
 
@@ -430,7 +418,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       if (error?.message === 'Item not found') {
         return res.status(404).json({ error: 'Item not found' });
       }
-      return res.status(500).send(error);
+      return sendErrorResponse(res, error, '更新餐點完成狀態失敗');
     }
   });
 
@@ -521,8 +509,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
         orderId: id,
       });
     } catch (error: any) {
-      console.error('[Delete Order Error]', error);
-      return res.status(500).json({ error: error?.message || '無法刪除訂單' });
+      return sendErrorResponse(res, error, '無法刪除訂單');
     }
   });
 
@@ -590,7 +577,7 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       }
       return res.json({ success: true });
     } catch (error) {
-      return res.status(500).send(error);
+      return sendErrorResponse(res, error, '送出評價失敗');
     }
   });
 }

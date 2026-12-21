@@ -7,7 +7,7 @@ import { useLiveOrders } from '../hooks/useLiveOrders';
 import { useOfflineSync } from '../hooks/useOfflineSync';
 import { useKdsMutexSession, KdsRole } from '../hooks/useKdsMutexSession';
 
-export interface OrderDataContextType {
+export interface OrderStateContextType {
   orders: Order[];
   offlineQueue: QueuedRequest[];
   isSyncing: boolean;
@@ -16,6 +16,9 @@ export interface OrderDataContextType {
   currentDeviceId: string;
   kdsRole: KdsRole;
   isKitchenPreempted: boolean;
+}
+
+export interface OrderActionsContextType {
   handlePlaceOrder: (orderData: OrderDataPayload) => Promise<Order | null>;
   handleUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   handleToggleOrderItemComplete: (
@@ -69,7 +72,10 @@ export interface OrderDataContextType {
   dismissPreemptedAlert: () => void;
 }
 
-const OrderDataContext = createContext<OrderDataContextType | undefined>(undefined);
+export interface OrderDataContextType extends OrderStateContextType, OrderActionsContextType {}
+
+const OrderStateContext = createContext<OrderStateContextType | undefined>(undefined);
+const OrderActionsContext = createContext<OrderActionsContextType | undefined>(undefined);
 
 interface ProviderProps {
   children: ReactNode;
@@ -130,7 +136,7 @@ export function OrderDataProvider({
   );
   const { handlePlaceOrder } = useOrderSubmit(setOrders, menuItems);
 
-  const value = useMemo<OrderDataContextType>(
+  const stateValue = useMemo<OrderStateContextType>(
     () => ({
       orders,
       offlineQueue,
@@ -140,6 +146,21 @@ export function OrderDataProvider({
       currentDeviceId,
       kdsRole,
       isKitchenPreempted,
+    }),
+    [
+      orders,
+      offlineQueue,
+      isSyncing,
+      syncProgressMsg,
+      isNetworkOnline,
+      currentDeviceId,
+      kdsRole,
+      isKitchenPreempted,
+    ]
+  );
+
+  const actionsValue = useMemo<OrderActionsContextType>(
+    () => ({
       handlePlaceOrder,
       handleUpdateOrderStatus,
       handleToggleOrderItemComplete,
@@ -156,14 +177,6 @@ export function OrderDataProvider({
       dismissPreemptedAlert,
     }),
     [
-      orders,
-      offlineQueue,
-      isSyncing,
-      syncProgressMsg,
-      isNetworkOnline,
-      currentDeviceId,
-      kdsRole,
-      isKitchenPreempted,
       handlePlaceOrder,
       handleUpdateOrderStatus,
       handleToggleOrderItemComplete,
@@ -181,13 +194,31 @@ export function OrderDataProvider({
     ]
   );
 
-  return <OrderDataContext.Provider value={value}>{children}</OrderDataContext.Provider>;
+  return (
+    <OrderActionsContext.Provider value={actionsValue}>
+      <OrderStateContext.Provider value={stateValue}>{children}</OrderStateContext.Provider>
+    </OrderActionsContext.Provider>
+  );
+}
+
+export function useOrderState(): OrderStateContextType {
+  const context = useContext(OrderStateContext);
+  if (!context) {
+    throw new Error('useOrderState must be used within an OrderDataProvider');
+  }
+  return context;
+}
+
+export function useOrderActions(): OrderActionsContextType {
+  const context = useContext(OrderActionsContext);
+  if (!context) {
+    throw new Error('useOrderActions must be used within an OrderDataProvider');
+  }
+  return context;
 }
 
 export function useOrderData(): OrderDataContextType {
-  const context = useContext(OrderDataContext);
-  if (!context) {
-    throw new Error('useOrderData must be used within an OrderDataProvider');
-  }
-  return context;
+  const state = useOrderState();
+  const actions = useOrderActions();
+  return useMemo(() => ({ ...state, ...actions }), [state, actions]);
 }

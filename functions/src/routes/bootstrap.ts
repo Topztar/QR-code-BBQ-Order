@@ -1,7 +1,13 @@
 import express from 'express';
 import { PRINTER_CONSTANTS, evaluateStoreSchedule, getTaipeiTimeComponents, maskPreservedForPublic } from '@sabay/shared';
-import { Firestore } from 'firebase-admin/firestore';
-import { Bucket } from '@google-cloud/storage';
+import {
+  createDualPrefixRouter,
+  type RouteContext,
+  MENU_ITEM_SELECT_FIELDS,
+  normalizeMenuItemDoc,
+} from './routeHelpers';
+
+export type { RouteContext };
 import * as crypto from 'crypto';
 import {
   processMenuItemSoldOut,
@@ -35,16 +41,6 @@ export { invalidatePublicBootstrapCache, invalidateTablesOnlyCache };
 // ============================================================
 // BOOTSTRAP 路由模組
 // ============================================================
-
-type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
-
-export interface RouteContext {
-  db: Firestore;
-  storageBucket: Bucket;
-  requireStaffAuth: express.RequestHandler;
-  createRateLimiter: (max: number, windowMs: number, name: string) => express.RequestHandler;
-  sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
-}
 
 const BOOTSTRAP_CACHE_TTL_MS = 180 * 1000; // 3 minutes in-memory TTL to eliminate read storms
 const STAFF_BOOTSTRAP_CACHE_TTL_MS = 45 * 1000; // 45 seconds in-memory TTL for staff management portal
@@ -100,7 +96,7 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
   const getCachedSettings = createGetCachedSettings(db);
 
   // 雙路徑路由包裝器
-  const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
+  const { get } = createDualPrefixRouter(app);
 
   get('/bootstrap', async (req, res) => {
     try {
@@ -194,43 +190,10 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
         !wantsFresh && cachedMenu && (nowMs - cachedMenu.timestamp < CACHE_TTL_MS)
           ? Promise.resolve(cachedMenu.data)
           : db.collection('menu')
-              .select('id', 'category', 'name', 'price', 'image', 'thumbnailUrl', 'avifUrl', 'avifThumbnailUrl', 'description', 'available', 'isSetMeal', 'requiredSaucesOption', 'hasNoodlesOption', 'hasCoconutsMilkOption', 'containsBeef', 'containsPork', 'containsSeafood', 'isNotSpicy', 'customAddOns', 'recipe', 'orderIndex', 'isTakeoutAvailable', 'soldOutAt', 'soldOutType', 'soldOutDate', 'trackInventory', 'inventoryCount', 'stockStatus')
+              .select(...MENU_ITEM_SELECT_FIELDS)
               .get()
               .then((snap) => {
-                const rawItems = snap.docs.map((doc) => {
-                  const d = doc.data() as any;
-                  return {
-                    id: d.id ?? doc.id,
-                    category: d.category ?? 'uncategorized',
-                    name: d.name ?? { zh: '' },
-                    price: typeof d.price === 'number' ? d.price : 0,
-                    image: d.image ?? '',
-                    thumbnailUrl: d.thumbnailUrl ?? '',
-                    avifUrl: d.avifUrl ?? '',
-                    avifThumbnailUrl: d.avifThumbnailUrl ?? '',
-                    description: d.description ?? { zh: '' },
-                    available: !!d.available || !!d.isAvailable, // fallback for legacy, but map to available
-                    soldOutType: d.soldOutType || (d.available || d.isAvailable ? 'none' : 'permanent'),
-                    soldOutDate: d.soldOutDate ?? null,
-                    isSetMeal: !!d.isSetMeal,
-                    requiredSaucesOption: !!d.requiredSaucesOption,
-                    hasNoodlesOption: !!d.hasNoodlesOption,
-                    hasCoconutsMilkOption: !!d.hasCoconutsMilkOption,
-                    containsBeef: !!d.containsBeef,
-                    containsPork: !!d.containsPork,
-                    containsSeafood: !!d.containsSeafood,
-                    isNotSpicy: !!d.isNotSpicy,
-                    customAddOns: d.customAddOns ?? [],
-                    recipe: d.recipe ?? [],
-                    orderIndex: typeof d.orderIndex === 'number' ? d.orderIndex : 0,
-                    isTakeoutAvailable: d.isTakeoutAvailable !== false,
-                    soldOutAt: d.soldOutAt ?? null,
-                    trackInventory: !!d.trackInventory,
-                    inventoryCount: d.trackInventory ? (typeof d.inventoryCount === 'number' ? d.inventoryCount : 0) : null,
-                    stockStatus: d.stockStatus || (d.available ? 'AVAILABLE' : 'SOLD_OUT'),
-                    _docId: doc.id,
-                  };
-                });
+                const rawItems = snap.docs.map(normalizeMenuItemDoc);
                 const processed = rawItems
                   .map((item: any) => {
                     const p = processMenuItemSoldOut(item, now);

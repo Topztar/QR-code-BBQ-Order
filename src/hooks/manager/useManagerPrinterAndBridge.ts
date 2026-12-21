@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { PrinterConfig } from '../../types';
 import { PrintConfirmData } from '../../components/common/PrintConfirmModal';
 import { apiFetch } from '../../lib/api';
@@ -107,7 +107,18 @@ export function useManagerPrinterAndBridge({
     return () => clearInterval(interval);
   }, [checkBridgeStatus, activeSubTab]);
 
+  const hasFetchedPrinterSettingsRef = useRef(false);
   useEffect(() => {
+    if (hasFetchedPrinterSettingsRef.current) return;
+    if (
+      activeSubTab !== 'printer' &&
+      activeSubTab !== 'cashier' &&
+      activeSubTab !== 'eod' &&
+      activeSubTab !== 'terminal'
+    ) {
+      return;
+    }
+    hasFetchedPrinterSettingsRef.current = true;
     const fetchPrinterSettings = async () => {
       try {
         const res = await apiFetch('/api/printer/settings');
@@ -121,7 +132,7 @@ export function useManagerPrinterAndBridge({
       }
     };
     fetchPrinterSettings();
-  }, []);
+  }, [activeSubTab]);
 
   // Only auto-fetch locally when PrinterDataContext is not supplying printLogs
   useEffect(() => {

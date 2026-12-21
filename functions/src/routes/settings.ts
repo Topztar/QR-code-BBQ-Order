@@ -1,21 +1,13 @@
 import express from 'express';
 import { validateVersion } from '../middleware/validateVersion';
-import { Firestore, FieldValue } from 'firebase-admin/firestore';
-import { Bucket } from '@google-cloud/storage';
+import { FieldValue } from 'firebase-admin/firestore';
 import { hashPin, invalidateAuthCache, safeConstantTimeEqual, getOrMigrateStaffPinHash } from '../auth';
 import { cachedServicePause, setCachedServicePause, CACHE_TTL_MS, createGetCachedSettings, evaluateStoreScheduleFromData, setCachedNotificationSettings, setCachedSettings } from '../helpers';
 import { sendTestNotification } from '../services/notification';
 import { invalidatePublicBootstrapCache } from './bootstrap';
+import { createDualPrefixRouter, type RouteContext } from './routeHelpers';
 
-type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
-
-export interface RouteContext {
-  db: Firestore;
-  storageBucket: Bucket;
-  requireStaffAuth: express.RequestHandler;
-  createRateLimiter: (max: number, windowMs: number, name: string) => express.RequestHandler;
-  sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
-}
+export type { RouteContext };
 
 const DEFAULT_OPTION_RULES = [
   { id: 'rule-1784360566576', name: '加河粉', category: '加配料', price: 20 },
@@ -34,10 +26,7 @@ export function registerSettingsRoutes(app: express.Application, ctx: RouteConte
     invalidatePublicBootstrapCache();
   };
 
-  // 雙路徑路由包裝器
-  const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
-  const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
-  const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
+  const { get, post, del } = createDualPrefixRouter(app);
 
   // ⚡ /settings/public — 公開設定聚合端點 (10分鐘 CDN 邊緣快取，0 Function 喚醒成本)
   get('/settings/public', async (_req, res) => {

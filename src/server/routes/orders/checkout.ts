@@ -7,7 +7,7 @@ import {
 } from '@sabay/shared';
 import { validateCheckoutPayload } from '../../../../functions/src/validators';
 import { isTakeoutTable } from '../../../utils/tableUtils';
-import type { OrderRouteContext } from '../orders';
+import type { OrderRouteContext } from './types';
 
 let lastCashDrawerOpenTime = 0; // G-12: Cash drawer debounce flag
 
@@ -309,8 +309,9 @@ export function registerOrderCheckoutRoutes(app: express.Express, ctx: OrderRout
         drawerLog,
       });
     } catch (error: any) {
-      console.error('[bulk-checkout error]', error);
-      res.status(500).json({ error: '批次結帳處理失敗', details: error?.message || error });
+      const errorId = `err_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+      console.error(`[bulk-checkout error] [${errorId}]`, error);
+      res.status(500).json({ error: '批次結帳處理失敗', errorId });
     }
   });
 }

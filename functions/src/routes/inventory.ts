@@ -1,31 +1,11 @@
 import express from 'express';
-import { Firestore } from 'firebase-admin/firestore';
-import { Bucket } from '@google-cloud/storage';
+import { createDualPrefixRouter, type RouteContext } from './routeHelpers';
 
-
-// ============================================================
-// INVENTORY 路由模組
-// 此模組由自動拆分腳本生成，請勿手動修改路由定義行順序。
-// ============================================================
-
-type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
-
-export interface RouteContext {
-  db: Firestore;
-  storageBucket: Bucket;
-  requireStaffAuth: express.RequestHandler;
-  createRateLimiter: (max: number, windowMs: number, name: string) => express.RequestHandler;
-  sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
-}
+export type { RouteContext };
 
 export function registerInventoryRoutes(app: express.Application, ctx: RouteContext) {
   const { db, requireStaffAuth, sendErrorResponse } = ctx;
-
-  // 雙路徑路由包裝器
-  const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
-  const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
-  const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
-  const del: RouteRegister = (routePath, ...handlers) => app.delete([`/api${routePath}`, routePath], ...handlers);
+  const { get, post, put, del } = createDualPrefixRouter(app);
 
 get('/ingredients', requireStaffAuth, async (_req, res) => {
   try {

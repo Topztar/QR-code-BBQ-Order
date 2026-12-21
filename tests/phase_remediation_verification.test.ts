@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
 import {
   TAIPEI_UTC_OFFSET_MS,
@@ -283,6 +283,9 @@ describe('Phase Remediation Verification Suite (Flows 1–5, Security & State Ma
     });
 
     it('Cloud Functions POST /api/orders blocks unverified reservationNo closed-hours bypass, unauthenticated source="pos", and 03:00 pickupTime', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-22T06:00:00+08:00'));
+      try {
       const app = express() as any;
       const mockDb: any = {
         collection: (col: string) => ({
@@ -384,6 +387,9 @@ describe('Phase Remediation Verification Suite (Flows 1–5, Security & State Ma
         },
       });
       expect(invalidTakeoutHour.status).toBe(400);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('Cloud Functions POST /api/reservations blocks ghost table "FAKE" & ignores victim id overwrite, and GET /api/bootstrap masks PII & sets private cache on Auth header', async () => {

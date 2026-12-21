@@ -12,7 +12,7 @@ import {
 import { validateOrderPayload } from '../../../../functions/src/validators';
 import { isLocalStaffRequest } from '../staff';
 import { getMappedTableId, isTakeoutTable } from '../../../utils/tableUtils';
-import type { OrderRouteContext } from '../orders';
+import type { OrderRouteContext } from './types';
 
 const localIdempotencyKeys = new Map<string, { orderId: string; expiresAt: number }>();
 const PUBLIC_ORDER_SOURCE_SET = new Set<string>(PUBLIC_ORDER_SOURCES);

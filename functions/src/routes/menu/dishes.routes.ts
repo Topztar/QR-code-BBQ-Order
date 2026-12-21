@@ -10,6 +10,7 @@ import {
 import { invalidatePublicBootstrapCache } from '../bootstrap';
 import { markStoreStatusSummaryDirty } from '../../helpers';
 import type { MenuRouteContext, RouteRegister } from './images.routes';
+import { MENU_ITEM_SELECT_FIELDS, normalizeMenuItemDoc } from '../routeHelpers';
 
 export function registerMenuDishesRoutes(
   helpers: {
@@ -35,47 +36,8 @@ export function registerMenuDishesRoutes(
       }
 
       const now = new Date();
-      const snapshot = await db.collection('menu').select(
-        'id', 'category', 'name', 'price', 'image', 'thumbnailUrl', 'avifUrl', 'avifThumbnailUrl',
-        'description', 'available', 'isSetMeal', 'requiredSaucesOption', 'hasNoodlesOption',
-        'hasCoconutsMilkOption', 'containsBeef', 'containsPork', 'containsSeafood', 'isNotSpicy',
-        'customAddOns', 'recipe', 'orderIndex', 'isTakeoutAvailable', 'soldOutAt', 'soldOutType',
-        'soldOutDate', 'trackInventory', 'inventoryCount', 'stockStatus'
-      ).get();
-      const items = snapshot.docs.map(doc => {
-        const d = doc.data() as any;
-        return {
-          id: d.id ?? doc.id,
-          category: d.category ?? 'uncategorized',
-          name: d.name ?? { zh: '' },
-          price: typeof d.price === 'number' ? d.price : 0,
-          image: d.image ?? '',
-          thumbnailUrl: d.thumbnailUrl ?? '',
-          avifUrl: d.avifUrl ?? '',
-          avifThumbnailUrl: d.avifThumbnailUrl ?? '',
-          description: d.description ?? { zh: '' },
-          available: !!d.available || !!d.isAvailable,
-          soldOutType: d.soldOutType || (d.available || d.isAvailable ? 'none' : 'permanent'),
-          soldOutDate: d.soldOutDate ?? null,
-          isSetMeal: !!d.isSetMeal,
-          requiredSaucesOption: !!d.requiredSaucesOption,
-          hasNoodlesOption: !!d.hasNoodlesOption,
-          hasCoconutsMilkOption: !!d.hasCoconutsMilkOption,
-          containsBeef: !!d.containsBeef,
-          containsPork: !!d.containsPork,
-          containsSeafood: !!d.containsSeafood,
-          isNotSpicy: !!d.isNotSpicy,
-          customAddOns: d.customAddOns ?? [],
-          recipe: d.recipe ?? [],
-          orderIndex: typeof d.orderIndex === 'number' ? d.orderIndex : 0,
-          isTakeoutAvailable: d.isTakeoutAvailable !== false,
-          soldOutAt: d.soldOutAt ?? null,
-          trackInventory: !!d.trackInventory,
-          inventoryCount: d.trackInventory ? (typeof d.inventoryCount === 'number' ? d.inventoryCount : 0) : null,
-          stockStatus: d.stockStatus || (d.available ? 'AVAILABLE' : 'SOLD_OUT'),
-          _docId: doc.id
-        };
-      });
+      const snapshot = await db.collection('menu').select(...MENU_ITEM_SELECT_FIELDS).get();
+      const items = snapshot.docs.map(normalizeMenuItemDoc);
 
       const processedItems = items
         .map((item: any) => {

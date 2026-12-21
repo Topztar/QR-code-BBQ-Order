@@ -18,7 +18,7 @@
 
 ### 2. ⚡ 高效能與前端優化 (Phase 2)
 - **模組化路由分割**：全站核心視圖（CustomerOrderView, ManagerDashboard, KDS）均採用 `React.lazy` 與 `Suspense` 進行程式碼分割，多語系字典獨立拆分為 `i18n` chunk。
-- **極致輕量化 Chunk**：入口主檔 `index-*.js` 僅 **119.42 KB**（Brotli **29.70 KB**），顧客點餐端 `CustomerOrderView-*.js` 僅 **71.06 KB**（Brotli **17.50 KB**），首屏載入時間 (FCP) < 0.8 秒。
+- **極致輕量化 Chunk**：入口主檔 `index-*.js` 僅 **118.83 KB**（Brotli **29.61 KB**），顧客點餐端 `CustomerOrderView-*.js` 僅 **73.08 KB**（Brotli **17.84 KB**），首屏載入時間 (FCP) < 0.8 秒。
 - **細粒度 Memoization**：`CustomerMenuGrid` 預先完成分類分組，單道菜品卡片封裝為 `React.memo(DishCard)`；`OrderDataContext` 額外分離穩定參照之 `OrderActionsContext` (`useOrderActions`)，降低不必要重繪。
 - **無阻塞字型載入 (Zero Render-Blocking)**：Google Fonts 配置 `<link rel="preconnect">` 與 `media="print" onload="this.media='all'"`，消除樣式解析阻塞鏈。
 - **版面穩定性 (Zero CLS)**：圖片固定長寬比，配置 `loading="lazy"`、`decoding="async"`、200px 縮圖與次世代 AVIF 優雅降級。
@@ -58,7 +58,7 @@ npm run start
 專案內建全自動化審計測試套件，可在本地一鍵完成 4 階段品質把關：
 
 ```bash
-# 執行所有單元與安全邏輯測試 (Vitest：43 個測試檔 / 394 項測試)
+# 執行所有單元與安全邏輯測試 (Vitest：49 個測試檔 / 429 項測試)
 npm test
 
 # 執行 Phase 1 安全與資料防護審計

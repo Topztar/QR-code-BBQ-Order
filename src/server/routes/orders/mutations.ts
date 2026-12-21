@@ -9,7 +9,7 @@ import {
 } from '@sabay/shared';
 import { validateRatingPayload } from '../../../../functions/src/validators';
 import { getMappedTableId } from '../../../utils/tableUtils';
-import type { OrderRouteContext } from '../orders';
+import type { OrderRouteContext } from './types';
 
 export function registerOrderMutationsRoutes(app: express.Express, ctx: OrderRouteContext) {
   const {

@@ -1,36 +1,17 @@
 import express from 'express';
-import { Firestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
-import { Bucket } from '@google-cloud/storage';
 import * as crypto from 'crypto';
 import { getTaipeiTimeComponents } from '@sabay/shared';
-import { hashPin, invalidateAuthCache, safeConstantTimeEqual, recordActiveSessionToken, getOrMigrateStaffPinHash } from '../auth';
+import { hashPin, safeConstantTimeEqual, recordActiveSessionToken, getOrMigrateStaffPinHash, updateStaffPin } from '../auth';
+import { createDualPrefixRouter, type RouteContext } from './routeHelpers';
 
-
-// ============================================================
-// STAFF 路由模組
-// 此模組由自動拆分腳本生成，請勿手動修改路由定義行順序。
-// ============================================================
-
-type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
-
-export interface RouteContext {
-  db: Firestore;
-  storageBucket: Bucket;
-  requireStaffAuth: express.RequestHandler;
-  createRateLimiter: (max: number, windowMs: number, name: string) => express.RequestHandler;
-  sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
-}
+export type { RouteContext };
 
 export function registerStaffRoutes(app: express.Application, ctx: RouteContext) {
   const { db, requireStaffAuth, sendErrorResponse, createRateLimiter } = ctx;
   const pinRateLimiter = createRateLimiter(6, 60 * 1000, '員工 PIN 驗證');
   const takeoutScanLimiter = createRateLimiter(30, 60 * 1000, '外帶掃碼領號');
-
-  // 雙路徑路由包裝器
-  const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
-  const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
-  const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
+  const { get, post, put } = createDualPrefixRouter(app);
 
 get('/push-notifications', async (_req, res) => {
   try {
@@ -143,33 +124,12 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
 // 36. Update Staff PIN
 put('/staff/pin', requireStaffAuth, async (req, res) => {
   const { currentPin, newPin } = req.body;
-  if (!currentPin || !newPin) {
-    return res.status(400).json({ error: '請輸入目前金鑰與新解鎖金鑰' });
-  }
-  if (!/^\d{6}$/.test(newPin)) {
-    return res.status(400).json({ error: '新金鑰必須為 6 位數字！' });
-  }
-
   try {
-    const { storedHash, credsRef } = await getOrMigrateStaffPinHash(db, { persistMigration: false });
-
-    if (!safeConstantTimeEqual(hashPin(currentPin), storedHash)) {
-      return res.status(400).json({ error: '目前金鑰輸入錯誤！' });
+    const result = await updateStaffPin(db, currentPin, newPin, '目前金鑰輸入錯誤！');
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
     }
-
-    const newHash = hashPin(newPin);
-    await credsRef.set({
-      staffPinHash: newHash,
-      updatedAt: new Date().toISOString(),
-      failedAttempts: 0,
-      lockedUntil: null
-    }, { merge: true });
-    invalidateAuthCache();
-
-    // Remove plaintext pin from system settings if exists
-    await db.collection('settings').doc('system').update({ liveStaffPin: FieldValue.delete() }).catch(() => {});
-
-    return res.json({ success: true, message: '員工解鎖金鑰已成功變更並安全儲存！' });
+    return res.json({ success: true, message: result.message });
   } catch (error) {
     console.error('Error updating PIN:', error);
     sendErrorResponse(res, error);

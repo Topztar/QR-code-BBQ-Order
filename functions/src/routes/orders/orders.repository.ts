@@ -314,7 +314,8 @@ export async function executeBatchArchiveBeforeDate(
   }
 
   let processedCount = 0;
-  const BATCH_SIZE = 400;
+  // 200 docs * 2 ops (set in archived_orders + delete from orders) = 400 ops, safely below Firestore's 500-op batch limit
+  const BATCH_SIZE = 200;
   let hasMore = true;
   let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
 
@@ -342,14 +343,17 @@ export async function executeBatchArchiveBeforeDate(
 
     ordersSnapshot.forEach((docSnap) => {
       const data = docSnap.data();
-      if (data.status !== 'ARCHIVED') {
-        batch.update(docSnap.ref, {
-          status: 'ARCHIVED',
-          isDeleted: true,
-          deletedAt: FieldValue.serverTimestamp(),
-        });
-        actualUpdatesInThisBatch++;
-      }
+      const archivedRef = db.collection('archived_orders').doc(docSnap.id);
+      batch.set(archivedRef, {
+        ...data,
+        isDeleted: true,
+        deletedAt: FieldValue.serverTimestamp(),
+        archivedAt: FieldValue.serverTimestamp(),
+        archivedReason: data.status === 'ARCHIVED' ? 'legacy_archived' : (data.status || 'manual_batch_delete'),
+        archivedBy: 'admin_batch_delete',
+      });
+      batch.delete(docSnap.ref);
+      actualUpdatesInThisBatch++;
     });
 
     if (actualUpdatesInThisBatch > 0) {

@@ -7,7 +7,7 @@ import {
   KDS_LEASE_DURATION_MS,
   type KdsSession,
 } from '@sabay/shared';
-import type { OrderRouteContext } from '../orders';
+import type { OrderRouteContext } from './types';
 
 const LEASE_DURATION_MS = KDS_LEASE_DURATION_MS;
 

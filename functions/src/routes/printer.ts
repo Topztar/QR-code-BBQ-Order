@@ -1,8 +1,6 @@
 import { PRINTER_CONSTANTS } from '@sabay/shared';
 import express from 'express';
-import { Firestore, FieldValue } from 'firebase-admin/firestore';
-import { Bucket } from '@google-cloud/storage';
-import { hashPin, invalidateAuthCache, safeConstantTimeEqual, getOrMigrateStaffPinHash } from '../auth';
+import { updateStaffPin } from '../auth';
 import {
   createGetCachedSettings,
   sendToNetworkPrinter,
@@ -10,35 +8,16 @@ import {
   createHandleSavePrinterIp,
   createHandleSavePrinterSettings,
 } from '../helpers';
+import { createDualPrefixRouter, type RouteContext } from './routeHelpers';
 
-
-// ============================================================
-// PRINTER 路由模組
-// 此模組由自動拆分腳本生成，請勿手動修改路由定義行順序。
-// ============================================================
-
-type RouteRegister = (path: string, ...handlers: express.RequestHandler[]) => void;
-
-export interface RouteContext {
-  db: Firestore;
-  storageBucket: Bucket;
-  requireStaffAuth: express.RequestHandler;
-  createRateLimiter: (max: number, windowMs: number, name: string) => express.RequestHandler;
-  sendErrorResponse: (res: express.Response, error: any, ctx?: string) => void;
-}
+export type { RouteContext };
 
 export function registerPrinterRoutes(app: express.Application, ctx: RouteContext) {
-  const { db, storageBucket, requireStaffAuth, createRateLimiter, sendErrorResponse } = ctx;
-const _storageBucket = storageBucket; // underscore alias for unused var
-const _createRateLimiter = createRateLimiter; // underscore alias for unused var
+  const { db, requireStaffAuth, sendErrorResponse } = ctx;
   const getCachedSettings = createGetCachedSettings(db);
   const handleSavePrinterIp = createHandleSavePrinterIp(db);
   const handleSavePrinterSettings = createHandleSavePrinterSettings(db);
-
-  // 雙路徑路由包裝器
-  const get: RouteRegister = (routePath, ...handlers) => app.get([`/api${routePath}`, routePath], ...handlers);
-  const post: RouteRegister = (routePath, ...handlers) => app.post([`/api${routePath}`, routePath], ...handlers);
-  const put: RouteRegister = (routePath, ...handlers) => app.put([`/api${routePath}`, routePath], ...handlers);
+  const { get, post, put } = createDualPrefixRouter(app);
 
 get('/printer/config', async (_req, res) => {
   try {
@@ -57,31 +36,12 @@ post('/printer/config', requireStaffAuth, handleSavePrinterIp);
 // 35. Staff PIN Authentication & Verification Endpoints
 post('/printer/pin', requireStaffAuth, async (req, res) => {
   const { currentPin, newPin } = req.body;
-  if (!currentPin || !newPin) {
-    return res.status(400).json({ error: '請輸入目前金鑰與新解鎖金鑰' });
-  }
-  if (!/^\d{6}$/.test(newPin)) {
-    return res.status(400).json({ error: '新金鑰必須為 6 位數字！' });
-  }
-
   try {
-    const { storedHash, credsRef } = await getOrMigrateStaffPinHash(db, { persistMigration: false });
-
-    if (!safeConstantTimeEqual(hashPin(currentPin), storedHash)) {
-      return res.status(400).json({ error: '目前解鎖金鑰輸入錯誤！' });
+    const result = await updateStaffPin(db, currentPin, newPin, '目前解鎖金鑰輸入錯誤！');
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
     }
-
-    const newHash = hashPin(newPin);
-    await credsRef.set({
-      staffPinHash: newHash,
-      updatedAt: new Date().toISOString(),
-      failedAttempts: 0,
-      lockedUntil: null
-    }, { merge: true });
-    invalidateAuthCache();
-    await db.collection('settings').doc('system').update({ liveStaffPin: FieldValue.delete() }).catch(() => {});
-
-    return res.json({ success: true, message: '員工解鎖金鑰已成功變更並安全儲存！' });
+    return res.json({ success: true, message: result.message });
   } catch (error) {
     console.error('Error updating PIN via printer/pin:', error);
     sendErrorResponse(res, error);

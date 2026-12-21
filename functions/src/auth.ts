@@ -1,6 +1,6 @@
 import express from 'express';
 import * as crypto from 'crypto';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 
 // 🔐 安全雜湊輔助函式 (PIN Hash with Salt)
 export const PIN_SALT = process.env.PIN_SALT || 'sabay-bbq-secure-salt-2026';
@@ -186,6 +186,54 @@ export function invalidateAuthCache() {
   cachedAuthSessions = null;
 }
 
+export interface UpdateStaffPinResult {
+  ok: boolean;
+  message?: string;
+  status?: number;
+  error?: string;
+}
+
+/**
+ * Shared staff PIN rotation logic (reused across `/staff/pin` and `/printer/pin`).
+ * Verifies current PIN against `secrets/credentials.staffPinHash`, updates hash,
+ * resets brute-force lockout counters, invalidates auth cache, and removes any legacy plaintext PIN.
+ */
+export async function updateStaffPin(
+  db: ReturnType<typeof getFirestore>,
+  currentPin: unknown,
+  newPin: unknown,
+  wrongCurrentError: string = '目前金鑰輸入錯誤！'
+): Promise<UpdateStaffPinResult> {
+  if (!currentPin || !newPin) {
+    return { ok: false, status: 400, error: '請輸入目前金鑰與新解鎖金鑰' };
+  }
+  if (typeof newPin !== 'string' || !/^\d{6}$/.test(newPin)) {
+    return { ok: false, status: 400, error: '新金鑰必須為 6 位數字！' };
+  }
+
+  const { storedHash, credsRef } = await getOrMigrateStaffPinHash(db, { persistMigration: false });
+  if (!safeConstantTimeEqual(hashPin(String(currentPin)), storedHash)) {
+    return { ok: false, status: 400, error: wrongCurrentError };
+  }
+
+  const newHash = hashPin(newPin);
+  await credsRef.set(
+    {
+      staffPinHash: newHash,
+      updatedAt: new Date().toISOString(),
+      failedAttempts: 0,
+      lockedUntil: null,
+    },
+    { merge: true }
+  );
+  invalidateAuthCache();
+
+  // Remove plaintext pin from system settings if exists
+  await db.collection('settings').doc('system').update({ liveStaffPin: FieldValue.delete() }).catch(() => {});
+
+  return { ok: true, message: '員工解鎖金鑰已成功變更並安全儲存！' };
+}
+
 /**
  * 員工授權驗證 Middleware 工廠函式
  */
@@ -207,9 +255,15 @@ export function createStaffAuthMiddleware(db: ReturnType<typeof getFirestore>): 
         return next();
       }
       if (verification.expired) {
-        return res.status(403).json({ error: '安全憑證已過期，請重新輸入 PIN 碼 (Token Expired)' });
+        return res.status(401).json({
+          error: '安全憑證已過期，請重新輸入 PIN 碼 (Token Expired)',
+          code: 'TOKEN_EXPIRED',
+        });
       }
-      return res.status(403).json({ error: '安全憑證無效或已過期，請重新輸入 PIN 碼' });
+      return res.status(401).json({
+        error: '安全憑證無效或已過期，請重新輸入 PIN 碼',
+        code: 'TOKEN_INVALID',
+      });
     } catch (error) {
       console.error('[Auth Error] Token verification failed:', error);
       return res.status(500).json({ error: '認證服務暫時無法使用，請稍後重試' });

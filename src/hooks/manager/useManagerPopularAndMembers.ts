@@ -56,6 +56,7 @@ export function useManagerPopularAndMembers({
   }, []);
 
   useEffect(() => {
+    if (activeSubTab !== 'members') return;
     loadMembers();
     window.addEventListener('storage', loadMembers);
     window.addEventListener('local-points-updated', loadMembers);
@@ -63,7 +64,7 @@ export function useManagerPopularAndMembers({
       window.removeEventListener('storage', loadMembers);
       window.removeEventListener('local-points-updated', loadMembers);
     };
-  }, [loadMembers]);
+  }, [activeSubTab, loadMembers]);
 
   const handleAdjustPoints = useCallback(
     (email: string) => {

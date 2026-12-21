@@ -1,5 +1,5 @@
 import express from 'express';
-import type { OrderRouteContext } from '../orders';
+import type { OrderRouteContext } from './types';
 
 export function registerOrderQueriesRoutes(app: express.Express, ctx: OrderRouteContext) {
   const { getLiveOrders, historyRateLimiter } = ctx;
