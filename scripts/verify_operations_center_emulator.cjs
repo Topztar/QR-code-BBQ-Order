@@ -358,7 +358,7 @@ async function main() {
   const imgRes = await fetchWithTiming(`${HOSTING_URL}/api/images/upload`, {
     method: 'POST',
     headers: staffHeaders,
-    body: JSON.stringify({ image: sample1x1Png, filename: 'finops_perf_test.png' })
+    body: JSON.stringify({ base64: sample1x1Png, filename: 'finops_perf_test.png' })
   });
   const imgDuration = Math.round((performance.now() - imgStart) * 100) / 100;
   report.processingTasks.imageProcessing = {
