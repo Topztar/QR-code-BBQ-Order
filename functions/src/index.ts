@@ -61,7 +61,7 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // 🛡️ Security Headers Middleware
-app.use((req, res, next) => {
+app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-XSS-Protection', '1; mode=block');
@@ -129,7 +129,7 @@ export const sendErrorResponse = (res: express.Response, error: any, contextMsg:
 // =================================================================
 // 🤖 App Check 驗證 Middleware (防止機器人與未授權 API 呼叫)
 // =================================================================
-export const requireAppCheck = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+export const requireAppCheck = async (req: express.Request, _res: express.Response, next: express.NextFunction) => {
   if (process.env.FUNCTIONS_EMULATOR === 'true' || process.env.NODE_ENV !== 'production') {
     return next();
   }

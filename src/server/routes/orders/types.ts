@@ -1,11 +1,12 @@
 import express from 'express';
-import type { Order, MenuItem, TableConfig, Reservation } from '../../../types';
+import type { Order, MenuItem, Category, TableConfig, Reservation } from '../../../types';
 
 export interface OrderRouteContext {
   getLiveOrders: () => Order[];
   setLiveOrders: (orders: Order[]) => void;
   getLiveTables: () => TableConfig[];
   getLiveMenu: () => MenuItem[];
+  getLiveCategories?: () => Category[];
   getLiveReservations: () => Reservation[];
   getLivePrinterIp: () => string;
   getLivePrinterSettings: () => any;

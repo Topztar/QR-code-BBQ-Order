@@ -36,7 +36,7 @@ Both development modes are **formally retained**, each with non-overlapping resp
 2. **State Hygiene:**  
    `persisted_state.json` serves exclusively as the local offline state cache for `server.ts`. It is explicitly ignored in [`.gitignore:7`](file:///c:/Works/QR-code-BBQ-Order/.gitignore#L7) and protected by [`scripts/post_test_hygiene.cjs`](file:///c:/Works/QR-code-BBQ-Order/scripts/post_test_hygiene.cjs#L59) to prevent git noise or test cross-contamination.
 3. **Integration Test Protection:**  
-   [`src/server/routes/orders.ts`](file:///c:/Works/QR-code-BBQ-Order/src/server/routes/orders.ts) is strictly protected as the Vitest integration adapter, guaranteeing continuous 100% pass rates across all 49 test suites (429 tests) while delegating pricing, category i18n, and KDS/checkout state transitions to `@sabay/shared`.
+   [`src/server/routes/orders.ts`](file:///c:/Works/QR-code-BBQ-Order/src/server/routes/orders.ts) is strictly protected as the Vitest integration adapter, guaranteeing continuous 100% pass rates across all 50 test suites (436+ tests) while delegating pricing, category i18n, and KDS/checkout state transitions to `@sabay/shared`.
 
 ---
 
@@ -60,7 +60,7 @@ Active dining room operations (table turnover tracking via `deriveTableStatuses`
 `server.ts` previously exceeded 3,250 lines with mixed responsibilities (Express router setup, hardware printer socket drivers, menu CRUD, inventory calculations, image compression, staff authentication).
 
 ### Decision: Domain-Driven Route Delegation
-`server.ts` was refactored down to 1,672 lines by delegating endpoints to specialized route modules under `src/server/routes/`, while Cloud Functions Gen 2 (`functions/src/routes/orders.ts`) separates Express routing from [`orders.validator.ts`](file:///c:/Works/QR-code-BBQ-Order/functions/src/routes/orders/orders.validator.ts), [`orders.repository.ts`](file:///c:/Works/QR-code-BBQ-Order/functions/src/routes/orders/orders.repository.ts), and [`orders.service.ts`](file:///c:/Works/QR-code-BBQ-Order/functions/src/routes/orders/orders.service.ts):
+`server.ts` was refactored down to ~353 lines by delegating endpoints to specialized route modules under `src/server/routes/`, while Cloud Functions Gen 2 (`functions/src/routes/orders.ts`) separates Express routing from [`orders.validator.ts`](file:///c:/Works/QR-code-BBQ-Order/functions/src/routes/orders/orders.validator.ts), [`orders.repository.ts`](file:///c:/Works/QR-code-BBQ-Order/functions/src/routes/orders/orders.repository.ts), [`orders.service.ts`](file:///c:/Works/QR-code-BBQ-Order/functions/src/routes/orders/orders.service.ts), and domain services (`orders.{submit,mutation,checkout,kds}.service.ts`):
 - `orders/`: Order submission, atomic Firestore read-before-write checkout transactions, KDS mutex leases, and historical export.
 - `images.ts`: WebP/AVIF upload and unified Sharp image transformation (`functions/src/services/imageProcessing.ts`).
 - `menu.ts`: Menu items, categories, and inventory stock tracking.
@@ -81,5 +81,5 @@ The system enforces six strict quality gates (`node scripts/run_all_checks.cjs`)
 2. **Stage 2 — Performance Audit:** Bundle budgets (`index-*.js` 118.83 KB raw / 29.61 KB Brotli; `CustomerOrderView-*.js` 73.08 KB raw / 17.84 KB Brotli), zero CLS, and lazy code-splitting (24 checks).
 3. **Stage 3 — Cost Guard Audit:** Cloud Functions Gen 2 instance ceilings and cache TTLs (23 checks).
 4. **Stage 4 — Strict Typecheck:** `npx tsc --noEmit` with 0 type errors.
-5. **Stage 5 — Automated Tests:** Vitest full suite (49 test files, 429/429 tests passed).
+5. **Stage 5 — Automated Tests:** Vitest full suite (50+ test files, 436+ tests passed).
 6. **Stage 6 — Production Build:** Dual Gzip + Brotli pre-compression (Brotli size $\le 60\text{ KB}$; verified $29.61\text{ KB}$).

@@ -20,7 +20,7 @@ const orderCalculationService = {
     const baseP = Number(it.price) || 0;
     let addOnsTotal = 0;
     if (it.customization?.selectedAddOns && Array.isArray(it.customization.selectedAddOns)) {
-      addOnsTotal = it.customization.selectedAddOns.reduce((s: number, a: any) => s + (Number(a.price) || 0), 0);
+      addOnsTotal = it.customization.selectedAddOns.reduce((s: number, a: any) => s + Math.max(0, Number(a.price) || 0), 0);
     }
     const soupBaseAdd = it.customization?.soupBase === 'coconut-milk' ? 50 : 0;
     const spicyAdd = it.customization?.spiciness === 3 ? 10 : 0;

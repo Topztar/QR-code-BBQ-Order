@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { getTaipeiTimeComponents } from '@sabay/shared';
 import {
   STORE_STATUS_SUMMARY_DOC,

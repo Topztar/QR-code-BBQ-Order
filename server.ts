@@ -186,6 +186,7 @@ registerOrdersRoutes(app, {
   setLiveOrders: (orders: Order[]) => { state.liveOrders = orders; },
   getLiveTables: () => state.liveTables,
   getLiveMenu: () => state.liveMenu,
+  getLiveCategories: () => state.liveCategories,
   getLiveReservations: () => state.liveReservations,
   getLivePrinterIp: () => printerStateManager.getPrinterIp(),
   getLivePrinterSettings: () => printerStateManager.getAllSettings(),

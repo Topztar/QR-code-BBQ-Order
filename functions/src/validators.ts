@@ -111,13 +111,26 @@ export function validateOrderPayload(body: any): ValidationResult<any> {
             ...a,
             id: a.id !== undefined ? sanitizeString(a.id, 100) : a.id,
             name: typeof a.name === 'object' && a.name !== null ? a.name : sanitizeString(a.name || '', 100),
-            price: Number.isFinite(Number(a.price)) ? Number(a.price) : 0,
+            price: Number.isFinite(Number(a.price)) ? Math.max(0, Number(a.price)) : 0,
           }));
       }
     }
 
+    let sanitizedMenuItemId = item.menuItemId;
+    if (item.menuItemId !== undefined) {
+      if (typeof item.menuItemId !== 'string') {
+        return { isValid: false, error: `第 ${i + 1} 項餐點編號格式錯誤 (Invalid menuItemId)` };
+      }
+      const trimmedId = sanitizeString(item.menuItemId, 120);
+      if (trimmedId.includes('/') || trimmedId.includes('..')) {
+        return { isValid: false, error: `第 ${i + 1} 項餐點編號包含不合法字元 (Invalid menuItemId path)` };
+      }
+      sanitizedMenuItemId = trimmedId;
+    }
+
     sanitizedItems.push({
       ...item,
+      ...(sanitizedMenuItemId !== undefined ? { menuItemId: sanitizedMenuItemId } : {}),
       name,
       qty,
       price,

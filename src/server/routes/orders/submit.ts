@@ -23,6 +23,7 @@ export function registerOrderSubmitRoutes(app: express.Express, ctx: OrderRouteC
     getLiveOrders,
     getLiveTables,
     getLiveMenu,
+    getLiveCategories,
     getLiveReservations,
     isStoreOpen,
     getTaiwanDateString,
@@ -162,10 +163,18 @@ export function registerOrderSubmitRoutes(app: express.Express, ctx: OrderRouteC
     // Validate that each ordered item's MenuItem is available via @sabay/shared SSOT
     const todayStr = getTaiwanDateString();
     const unavailableItems: string[] = [];
+    const liveCategories = getLiveCategories ? getLiveCategories() : [];
+    const hiddenCategoryIds = new Set(
+      liveCategories.filter((c) => c.showOnCustomerPage === false).map((c) => c.id)
+    );
     for (const orderItem of sanitizedItems) {
       const dish = liveMenu.find(m => m.id === orderItem.menuItemId);
       if (!dish) {
         unavailableItems.push(orderItem.name?.zh || '未知菜品');
+      } else if (!isStaffReq && (!Number.isFinite(Number(dish.price)) || Number(dish.price) < 0 || (dish.category && hiddenCategoryIds.has(dish.category)))) {
+        return res.status(403).json({
+          error: '未授權存取：後台限定分類或負金額折扣品項僅限店內授權員工使用。',
+        });
       } else if (!isMenuItemAvailable(dish, todayStr).available) {
         const dishName = typeof dish.name === 'object' ? (dish.name.zh || dish.name.en || dish.id) : dish.name;
         unavailableItems.push(dishName);
@@ -179,11 +188,8 @@ export function registerOrderSubmitRoutes(app: express.Express, ctx: OrderRouteC
       });
     }
 
-    let subtotal = 0;
     const processedItems = (sanitizedItems as OrderItem[]).map((item, index) => {
       const finalItemPrice = orderCalculationService.computeOrderItemUnitPrice(item, liveMenu);
-      const itemCost = finalItemPrice * item.qty;
-      subtotal += itemCost;
 
       return {
         ...item,
@@ -224,7 +230,7 @@ export function registerOrderSubmitRoutes(app: express.Express, ctx: OrderRouteC
       id: proposedId,
       tableNumber: mappedTableNumber,
       items: processedItems,
-      subtotal,
+      subtotal: verifiedPricing.subtotal,
       discount: promoDiscount,
       serviceCharge,
       total,

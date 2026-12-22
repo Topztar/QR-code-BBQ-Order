@@ -538,7 +538,7 @@
         "ja": "かき氷（スノーマウンテン）",
         "th": "น้ำแข็งไสภูเขาหิมะ",
         "vi": "Bá đá bào núi tuyết",
-        "en": "Snow Mountain Shaved Ice",
+        "en": "Snow Mountain Beer",
         "zh": "雪山"
       },
       "image": "https://images.unsplash.com/photo-1497534446932-c925b458314e?auto=format&fit=crop&q=80&w=400",
@@ -590,7 +590,7 @@
         "ja": "ブレイクダウンティー",
         "th": "ชาสลาย",
         "zh": "分解茶",
-        "en": "Oolong Tea (Decomposing)"
+        "en": "Digestive Oolong Tea"
       },
       "hasNoodlesOption": false
     },
@@ -2082,7 +2082,7 @@
       "orderIndex": 39,
       "name": {
         "es": "10 brochetas de chorizo ​​de cerdo crujiente seleccionado",
-        "en": "10 skewers of selected crispy pork sausage",
+        "en": "10 Skewers of Crispy Pork Intestines",
         "zh": "精選香酥肥腸10串",
         "ru": "10 шампуров отборной хрустящей свиной колбасы",
         "ko": "엄선된 바삭한 돼지고기 소시지 꼬치 10개",
@@ -4340,7 +4340,7 @@
       "name": {
         "es": "Queso osmanto",
         "zh": "桂花奶酪",
-        "en": "Osmanthus cheese",
+        "en": "Osmanthus Panna Cotta",
         "ko": "오스만투스 치즈",
         "ru": "Османтус сыр",
         "ja": "キンモクセイチーズ",
@@ -4417,8 +4417,8 @@
       "soldOutAt": "2026-10-05T18:38:14.328Z",
       "name": {
         "es": "Queso fragante",
-        "en": "Fragrant cheese",
-        "zh": "香斓奶酪",
+        "en": "Pandan Panna Cotta",
+        "zh": "香蘭奶酪",
         "vi": "Phô mai thơm",
         "ja": "香り豊かなチーズ",
         "th": "ชีสหอมๆ",
@@ -4510,7 +4510,7 @@
         "ja": "本日の手作りチーズ2点セット",
         "th": "วันนี้ชีสทำมือ 2 ดีล",
         "vi": "Ưu đãi 2 trong 2 phô mai thủ công ngày nay",
-        "en": "Today’s handmade cheese 2-in deal",
+        "en": "Today’s Handmade Panna Cotta (2-Pc Deal)",
         "zh": "本日手作奶酪2入優惠",
         "es": "Oferta 2 en queso artesanal de hoy"
       },
@@ -5578,7 +5578,7 @@
       "isSetMeal": false,
       "name": {
         "es": "",
-        "en": "",
+        "en": "Mixed Berry Aperitif Cocktail",
         "zh": "綜合莓果 開胃雞尾酒",
         "vi": "",
         "ja": "",
@@ -5729,7 +5729,7 @@
         "ko": "넷와인 사쿠라 백도 달콤하고 가벼운 칵테일",
         "ru": "Чистое вино Сакура Белый персик Сладкий и легкий коктейль",
         "es": "Net Wine Sakura White Peach Cóctel dulce y ligero",
-        "en": "Net Wine Sakura White Peach Sweet and Light Cocktail",
+        "en": "Instagrammable Sakura White Peach Sweet Cocktail",
         "zh": "網美酒 櫻花白桃香甜輕盈雞尾酒"
       },
       "hasNoodlesOption": false,

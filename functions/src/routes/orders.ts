@@ -224,7 +224,9 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
         });
       }
 
-      const savedOrder = await submitOrderTransaction(db, orderData, sysData, clientSubmittedTotal);
+      const savedOrder = await submitOrderTransaction(db, orderData, sysData, clientSubmittedTotal, {
+        isStaffRequest,
+      });
       if (savedOrder.isExisting) {
         return res.status(200).json(savedOrder.data);
       }
@@ -234,6 +236,9 @@ export function registerOrdersRoutes(app: express.Application, ctx: RouteContext
       });
     } catch (error: any) {
       console.error('Error submitting order:', error);
+      if (error instanceof Error && error.message.startsWith('FORBIDDEN_ITEM:')) {
+        return res.status(403).json({ error: error.message.replace('FORBIDDEN_ITEM:', '') });
+      }
       if (error instanceof Error && error.message.startsWith('SOLDOUT:')) {
         return res.status(409).json({ error: error.message.replace('SOLDOUT:', '') });
       }

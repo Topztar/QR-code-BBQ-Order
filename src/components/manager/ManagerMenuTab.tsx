@@ -118,7 +118,7 @@ export const ManagerMenuTab: React.FC<ManagerMenuTabProps> = ({
               🍜 菜單全品編輯與可售狀態 Availability Dashboard
             </h4>
             <p className="text-white/40 text-xs mt-1">
-              變更餐點是否沽清、客製配料或上下架（設為沽清之品項將於隔日中午12:00自動恢復販售）。
+              變更餐點是否沽清、客製配料或上下架（設為當日沽清之品項將於隔日凌晨 00:00 自動恢復販售）。
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">

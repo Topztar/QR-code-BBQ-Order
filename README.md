@@ -58,7 +58,7 @@ npm run start
 專案內建全自動化審計測試套件，可在本地一鍵完成 4 階段品質把關：
 
 ```bash
-# 執行所有單元與安全邏輯測試 (Vitest：49 個測試檔 / 429 項測試)
+# 執行所有單元與安全邏輯測試 (Vitest：50 個測試檔 / 437 項測試)
 npm test
 
 # 執行 Phase 1 安全與資料防護審計
@@ -84,7 +84,7 @@ npm run audit:all
 │   │   ├── auth.ts         # 員工 PIN 碼加鹽雜湊、Token 記憶體快取與安全 Middleware
 │   │   ├── validators.ts   # 訂單、預約、圖片 Payload 消毒與資料驗證
 │   │   ├── helpers.ts      # 共用後端輔助函式與 60s 記憶體快取
-│   │   ├── routes/         # API 路由模組 (bootstrap, orders/{validator,repository,service}, menu, settings, tables, staff, inventory, members, printer)
+│   │   ├── routes/         # API 路由模組 (routeHelpers, bootstrap, orders/{validator,repository,service,submit,mutation,checkout,kds}, menu/*, settings, tables/*, staff, inventory, members, printer)
 │   │   ├── services/       # 通知 (LINE Messaging API & Gmail SMTP)、圖片處理、訂單封存 (orderArchival)
 │   │   ├── middleware/     # 版本驗證等 Middleware
 │   │   └── index.ts        # Express API 主路由與 Firestore 觸發器 (256MiB, asia-east1, Gen 2)
