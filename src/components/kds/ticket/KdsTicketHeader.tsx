@@ -113,9 +113,6 @@ export const KdsTicketHeader: React.FC<KdsTicketHeaderProps> = ({
               onChange={setEditingTableValue}
               tables={tables}
               onUpdateTableNumber={onUpdateTableNumber}
-              onSaved={(newTableNumber) => {
-                order.tableNumber = newTableNumber;
-              }}
               onCancel={() => setEditingOrderId(null)}
               variant="kds"
             />

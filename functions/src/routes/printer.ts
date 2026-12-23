@@ -12,6 +12,13 @@ import { createDualPrefixRouter, type RouteContext } from './routeHelpers';
 
 export type { RouteContext };
 
+const isPrivateLanIp = (ip: string): boolean =>
+  /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(String(ip || '').trim());
+
+const isCloudFunctionsRuntime = (): boolean =>
+  process.env.FUNCTIONS_EMULATOR !== 'true' &&
+  Boolean(process.env.K_SERVICE || process.env.FUNCTION_TARGET);
+
 export function registerPrinterRoutes(app: express.Application, ctx: RouteContext) {
   const { db, requireStaffAuth, sendErrorResponse } = ctx;
   const getCachedSettings = createGetCachedSettings(db);
@@ -92,9 +99,33 @@ post('/printer/test', requireStaffAuth, async (req, res) => {
 
     const bridgeSuccess = req.body?.bridgeSuccess === true;
     let tcpResult = { success: true, log: bridgeSuccess ? '已由前端透過本機 Check-in POS 橋接器 (127.0.0.1:8060) 成功寫入' : 'Cloud Function 處理完成' };
-    if (!bridgeSuccess && (target === 'kitchen' || target === 'all')) {
+    if (!bridgeSuccess) {
+      const kitchenConn = String(livePrinterSettings.kitchen?.connectionType || 'IP').toUpperCase();
       const kitchenIp = livePrinterSettings.kitchen?.ip || livePrinterIp;
-      tcpResult = await sendToNetworkPrinter(kitchenIp, 9100, testTicket);
+      const billConn = String(livePrinterSettings.bill?.connectionType || 'USB').toUpperCase();
+      const billIp = livePrinterSettings.bill?.ip || livePrinterIp;
+
+      if (target === 'kitchen' || target === 'all') {
+        if (isCloudFunctionsRuntime() && (kitchenConn !== 'IP' || isPrivateLanIp(kitchenIp))) {
+          const endpointLabel = kitchenConn === 'IP'
+            ? `${kitchenIp}:${PRINTER_CONSTANTS.DEFAULT_PORT}`
+            : (livePrinterSettings.kitchen?.usbPort || kitchenConn);
+          tcpResult = {
+            success: false,
+            log: `雲端直連失敗：雲端環境無法連線店內區域網路/本機印表機 (${kitchenConn} / ${endpointLabel})，請透過本機 POS Bridge (127.0.0.1:8060) 列印。`
+          };
+        } else {
+          tcpResult = await sendToNetworkPrinter(kitchenIp, 9100, testTicket);
+        }
+      } else if (isCloudFunctionsRuntime() && (billConn !== 'IP' || isPrivateLanIp(billIp))) {
+        const endpointLabel = billConn === 'IP'
+          ? `${billIp}:${PRINTER_CONSTANTS.DEFAULT_PORT}`
+          : (livePrinterSettings.bill?.usbPort || billConn);
+        tcpResult = {
+          success: false,
+          log: `雲端直連失敗：雲端環境無法連線店內前台印表機 (${billConn} / ${endpointLabel})，請透過本機 POS Bridge (127.0.0.1:8060) 列印。`
+        };
+      }
     }
 
     const logsDoc = await db.collection('settings').doc('logs').get();
@@ -104,14 +135,17 @@ post('/printer/test', requireStaffAuth, async (req, res) => {
       timestamp: new Date().toLocaleTimeString(),
       content: `${testTicket}\n\n[印表機傳送日誌]: ${tcpResult.log}`,
       orderId: 'TEST-PAGE',
-      type: target === 'bill' ? 'customer' : 'kitchen'
+      type: target === 'bill' ? 'customer' : 'kitchen',
+      success: tcpResult.success
     });
     if (printLogs.length > 100) printLogs = printLogs.slice(-100);
     await db.collection('settings').doc('logs').set({ printLogs }, { merge: true });
 
     res.json({
-      success: true,
-      message: `測試頁 (${targetLabel}) 已處理傳送`,
+      success: tcpResult.success,
+      ...(tcpResult.success
+        ? { message: `測試頁 (${targetLabel}) 已處理傳送` }
+        : { error: tcpResult.log }),
       ticketContent: testTicket,
       ip: livePrinterSettings.kitchen?.ip || livePrinterIp,
       tcpLog: tcpResult.log
@@ -122,12 +156,13 @@ post('/printer/test', requireStaffAuth, async (req, res) => {
   }
 });
 
-// Printer Open Cash Drawer
+// Printer Open Cash Drawer (reads target printer strictly from Firestore settings to prevent SSRF)
 post('/printer/open-drawer', requireStaffAuth, async (_req, res) => {
   try {
     const systemDoc = await db.collection('settings').doc('system').get();
     const sysData = systemDoc.data() || {};
     const settings = sysData.livePrinterSettings?.bill || {};
+    const connType = String(settings.connectionType || 'USB').toUpperCase();
     const printerIp = settings.ip || sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP;
     const port = settings.port || 9100;
     const rawCmdHex = settings.cashDrawerEscPosCommand || '1B700019FA';
@@ -141,8 +176,16 @@ post('/printer/open-drawer', requireStaffAuth, async (_req, res) => {
       drawerBuffer = '\x1b\x70\x00\x19\xfa';
     }
 
-    // Trigger physical hardware drawer via TCP network printer socket or log
-    const tcpResult = await sendToNetworkPrinter(printerIp, port, drawerBuffer);
+    // Fast-fail on Cloud Functions for local LPT/USB or private LAN IPs (<5ms instead of 4000ms TCP hang)
+    const endpointLabel = connType === 'IP'
+      ? `${printerIp}:${port}`
+      : `${settings.usbPort || 'USB002'} (${connType})`;
+    const tcpResult = (isCloudFunctionsRuntime() && (connType !== 'IP' || isPrivateLanIp(printerIp)))
+      ? {
+          success: false,
+          log: `雲端直連失敗：雲端環境無法直接開啟本機錢箱 (${endpointLabel})，請透過本機 POS Bridge (127.0.0.1:8060) 觸發。`
+        }
+      : await sendToNetworkPrinter(printerIp, port, drawerBuffer);
 
     const logsDoc = await db.collection('settings').doc('logs').get();
     let printLogs = logsDoc.data()?.printLogs || [];
@@ -151,7 +194,8 @@ post('/printer/open-drawer', requireStaffAuth, async (_req, res) => {
       timestamp: new Date().toLocaleTimeString(),
       content: `========================================\n         SABAY BBQ 手動開啟收銀抽屜\n========================================\n觸發方式: 櫃檯員工手動點擊觸發\n實體埠口: ${settings.usbPort || 'USB002'} / IP: ${printerIp}:${port}\n執行日誌:\n${tcpResult.log}\n========================================`,
       orderId: 'MANUAL-TRIGGER',
-      type: 'customer'
+      type: 'customer',
+      success: tcpResult.success
     });
     if (printLogs.length > 100) printLogs = printLogs.slice(-100);
     await db.collection('settings').doc('logs').set({ printLogs }, { merge: true });
@@ -184,11 +228,7 @@ get('/printer/ping', async (req, res) => {
     }
 
     // Fast-fail private RFC1918 / loopback LAN IPs on Cloud Functions runtime (<5ms instead of 3s TCP timeout)
-    const isPrivateLanIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(ip.trim());
-    const isCloudFunctionsRuntime =
-      process.env.FUNCTIONS_EMULATOR !== 'true' &&
-      Boolean(process.env.K_SERVICE || process.env.FUNCTION_TARGET);
-    if (isPrivateLanIp && isCloudFunctionsRuntime) {
+    if (isPrivateLanIp(ip) && isCloudFunctionsRuntime()) {
       return res.status(200).json({
         reachable: false,
         online: false,

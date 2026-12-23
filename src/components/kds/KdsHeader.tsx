@@ -37,8 +37,6 @@ export interface KdsHeaderProps {
   setSelectedCategory: (cat: string) => void;
   categories: Category[];
   currentLang: Language;
-  beepSim: boolean;
-  kdsHeaderRef?: React.RefObject<HTMLDivElement | null>;
   isAudioLeader?: boolean;
   claimAudioLeader?: () => void;
 }
@@ -66,20 +64,11 @@ export const KdsHeader: React.FC<KdsHeaderProps> = React.memo(({
   setSelectedCategory,
   categories,
   currentLang,
-  beepSim,
   isAudioLeader,
   claimAudioLeader,
 }) => {
   return (
     <>
-      {/* Sound notification indicator simulation */}
-      {beepSim && (
-        <div className="fixed top-8 right-8 bg-[#161616] border border-[#E5B453] shadow-2xl text-white px-5 py-3 rounded-xl flex items-center space-x-2 z-50 animate-bounce">
-          <Volume2 className="text-[#E5B453] animate-pulse" size={20} />
-          <span className="font-bold text-xs text-[#E5B453]">🔊 [逼逼！廚房票據機已列印全新工作單]</span>
-        </div>
-      )}
-
       <div className="bg-[#161616] text-white rounded-xl p-5 border border-white/10 space-y-4" id="kds-header-main-box">
         {/* Top Row: Brand & Core Controls */}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-white/5 pb-4">

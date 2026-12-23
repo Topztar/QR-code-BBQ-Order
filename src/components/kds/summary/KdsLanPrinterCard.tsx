@@ -55,7 +55,7 @@ export const KdsLanPrinterCard: React.FC<KdsLanPrinterCardProps> = ({
         <div className="flex items-center space-x-2 flex-1 mr-2">
           <Printer className="text-[#E5B453] shrink-0 font-bold" size={18} />
           <div className="text-left w-full">
-            <span className="text-[10px] text-white/40 block font-mono">LAN BILL PRINTER</span>
+            <span className="text-[10px] text-white/40 block font-mono">LAN KITCHEN PRINTER</span>
             {isEditingIp ? (
               <div className="flex items-center space-x-1.5 mt-0.5">
                 <input

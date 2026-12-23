@@ -161,7 +161,7 @@ export function createPrinterStateManager(): PrinterStateManager {
       printAddress: '桃園市大園區高鐵北路二段198號1樓',
       width: '58mm',
       usbPort: 'LPT1:',
-      ip: '192.168.1.102',
+      ip: '192.168.123.102',
       headerPrefix: '★★★ 顧客結帳明細單 ★★★',
     },
     kitchen: {

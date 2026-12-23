@@ -12,7 +12,8 @@ import { sessionAuth } from '../lib/sessionAuth';
 import { useStaffAuthState } from './useStaffAuthState';
 
 const KDS_TAB_ID_KEY = 'sabay_kds_tab_id';
-const KDS_ROLE_STORAGE_KEY = 'kds-login-role';
+// v2 key: legacy 'kds-login-role' values (often 'kitchen') are intentionally ignored so every device boots as 'staff'
+const KDS_ROLE_STORAGE_KEY = 'kds-login-role-v2';
 const KDS_ROLE_BROADCAST_CHANNEL = 'sabay_kds_role_mutex';
 const CLAIM_COOLDOWN_MS = 15_000;
 
@@ -39,13 +40,14 @@ export function useKdsMutexSession(
     }
   });
 
-  // SSOT KDS role lives above the lazy-loaded KitchenDisplaySystem route lifecycle
+  // SSOT KDS role lives above the lazy-loaded KitchenDisplaySystem route lifecycle.
+  // Defaults to 'staff' (店員 對齊廚房); only an explicit, successful kitchen claim persists 'kitchen'.
   const [kdsRole, setKdsRoleState] = useState<KdsRole>(() => {
     try {
       const saved = safeStorage.getItem(KDS_ROLE_STORAGE_KEY);
-      return saved === 'staff' ? 'staff' : 'kitchen';
+      return saved === 'kitchen' ? 'kitchen' : 'staff';
     } catch {
-      return 'kitchen';
+      return 'staff';
     }
   });
 
@@ -267,6 +269,10 @@ export function useKdsMutexSession(
         const data = await res.json().catch(() => ({}));
         hasConfirmedLockRef.current = false;
         lastConfirmedAtRef.current = 0;
+        // Demote THIS tab in-memory only; do not write shared localStorage so a
+        // sibling tab that legitimately holds the kitchen role keeps its persisted value.
+        kdsRoleRef.current = 'staff';
+        setKdsRoleState('staff');
         return { success: false, conflict: true, activeKitchenDeviceId: data.activeKitchenDeviceId };
       }
 

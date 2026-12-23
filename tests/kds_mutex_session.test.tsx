@@ -305,7 +305,7 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
 
   it('Staff mode zero-write guard: staff role sends 0 heartbeats and never triggers false preemption', async () => {
     vi.useFakeTimers();
-    window.localStorage.setItem('kds-login-role', 'staff');
+    window.localStorage.setItem('kds-login-role-v2', 'staff');
 
     const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
     await flushMicrotasks();
@@ -333,5 +333,42 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
 
     expect(result.current.isKitchenPreempted).toBe(false);
     expect(mockState.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it('Defaults to staff on clean boot and ignores legacy kds-login-role=kitchen cache', async () => {
+    window.localStorage.setItem('kds-login-role', 'kitchen');
+
+    const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
+    await flushMicrotasks();
+
+    expect(result.current.kdsRole).toBe('staff');
+    expect(mockState.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it('Demotes tab in-memory to staff on 409 conflict without clobbering shared localStorage', async () => {
+    window.localStorage.setItem('kds-login-role-v2', 'kitchen');
+    mockState.apiFetch.mockImplementation(async (url: string) => {
+      if (url === '/api/kds/claim-kitchen') {
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({ activeKitchenDeviceId: 'tab_master_other' }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true }) };
+    });
+
+    const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
+    await flushMicrotasks();
+
+    expect(result.current.kdsRole).toBe('kitchen');
+    await act(async () => {
+      const claimRes = await result.current.handleClaimKitchenRole(false);
+      expect(claimRes.success).toBe(false);
+      expect(claimRes.conflict).toBe(true);
+    });
+
+    expect(result.current.kdsRole).toBe('staff');
+    expect(window.localStorage.getItem('kds-login-role-v2')).toBe('kitchen');
   });
 });

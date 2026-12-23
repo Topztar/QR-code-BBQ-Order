@@ -17,7 +17,7 @@ export function useLiveOrders(
   isNetworkOnline: boolean,
   syncActive: boolean,
   handleUpdateTableStatus: (id: string, updates: Partial<Omit<TableConfig, 'id' | 'qrCodeUrl'>>) => Promise<{ success: boolean }>,
-  kdsRole: 'kitchen' | 'staff' = 'kitchen'
+  kdsRole: 'kitchen' | 'staff' = 'staff'
 ) {
   const [orders, setOrders] = useState<Order[]>([]);
   const ordersRef = useRef(orders);

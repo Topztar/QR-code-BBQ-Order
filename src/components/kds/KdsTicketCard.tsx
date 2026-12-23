@@ -18,10 +18,6 @@ export interface KdsTicketCardProps {
   selectedCategory: string;
   printerIp: string;
   operatingHours?: any[];
-  dragStates?: Record<string, { startX: number; currentX: number; isDragging: boolean }>;
-  handleCardTouchStart?: (orderId: string, clientX: number) => void;
-  handleCardTouchMove?: (orderId: string, clientX: number) => void;
-  handleCardTouchEnd?: (orderId: string) => void;
   getUrgencyText: (dateStr: string) => { text: string; style: string };
   getElapsedTime: (dateStr: string) => { mins: number; text: string; style: string };
   getTableOccupancyElapsedTime: (tableNumber: string) => any;
@@ -76,10 +72,6 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = React.memo(({
   t,
   selectedCategory,
   printerIp,
-  dragStates,
-  handleCardTouchStart,
-  handleCardTouchMove,
-  handleCardTouchEnd,
   getUrgencyText,
   getElapsedTime,
   getTableOccupancyElapsedTime,
@@ -115,7 +107,7 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = React.memo(({
   handleStatusChange,
   processingOrderIds,
 }) => {
-  // ⚡ 效能優化：將拖曳滑動狀態降階至卡片內部，杜絕 60fps 全看板重繪風暴
+  // ⚡ 效能優化：拖曳滑動狀態完全保留在單一卡片內部，杜絕 60fps 全看板重繪與重複觸發完成請求
   const [localDrag, setLocalDrag] = React.useState<{
     startX: number;
     currentX: number;
@@ -125,33 +117,37 @@ export const KdsTicketCard: React.FC<KdsTicketCardProps> = React.memo(({
     currentX: 0,
     isDragging: false,
   });
+  const localDragRef = React.useRef(localDrag);
 
   const onTouchStart = (clientX: number) => {
-    setLocalDrag({ startX: clientX, currentX: clientX, isDragging: true });
-    if (handleCardTouchStart) handleCardTouchStart(order.id, clientX);
+    const next = { startX: clientX, currentX: clientX, isDragging: true };
+    localDragRef.current = next;
+    setLocalDrag(next);
   };
 
   const onTouchMove = (clientX: number) => {
-    setLocalDrag((prev) => {
-      if (!prev.isDragging) return prev;
-      return { ...prev, currentX: clientX };
-    });
-    if (handleCardTouchMove) handleCardTouchMove(order.id, clientX);
+    if (!localDragRef.current.isDragging) return;
+    const next = { ...localDragRef.current, currentX: clientX };
+    localDragRef.current = next;
+    setLocalDrag(next);
   };
 
   const onTouchEnd = () => {
-    const offset = Math.max(0, localDrag.currentX - localDrag.startX);
+    const current = localDragRef.current;
+    if (!current.isDragging) return;
+    const offset = Math.max(0, current.currentX - current.startX);
+    const reset = { startX: 0, currentX: 0, isDragging: false };
+    localDragRef.current = reset;
+    setLocalDrag(reset);
     if (offset >= 150) {
       handleStatusChange(order.id, 'completed');
     }
-    setLocalDrag({ startX: 0, currentX: 0, isDragging: false });
-    if (handleCardTouchEnd) handleCardTouchEnd(order.id);
   };
 
   const urg = getUrgencyText(order.createdAt);
   const elapsed = getElapsedTime(order.createdAt);
   const occ = getTableOccupancyElapsedTime(order.tableNumber);
-  const drag = dragStates ? dragStates[order.id] || localDrag : localDrag;
+  const drag = localDrag;
   const offset = drag.isDragging ? Math.max(0, drag.currentX - drag.startX) : 0;
   const lateCheck = isOrderLateForPrepTime(order);
   const totalQty = order.items.reduce((sum, item) => sum + (item.qty || 0), 0);

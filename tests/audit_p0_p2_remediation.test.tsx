@@ -2,6 +2,8 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { isPrintLogFailure } from '@sabay/shared';
+import { createPrinterStateManager } from '../src/server/seedData';
 import { render, cleanup } from '@testing-library/react';
 import express from 'express';
 import fs from 'fs';
@@ -339,5 +341,97 @@ describe('Architectural Audit P0-P2 Remediation Regression Suite', () => {
     const boundaryCount = (dashboardCode.match(/<ErrorBoundary\b/g) || []).length;
     // 11 subtabs + 1 ManagerModalContainer = 12 ErrorBoundary instances
     expect(boundaryCount).toBeGreaterThanOrEqual(12);
+  });
+
+  it('KDS Printer Audit: Cloud Functions /printer/open-drawer and /printer/test fast-fail on private LAN/LPT without 4s timeout, /printer/settings syncs livePrinterIp, and seedData uses .123.102', async () => {
+    const seededManager = createPrinterStateManager();
+    expect(seededManager.getBillSettings().ip).toBe('192.168.123.102');
+
+    const { db, store } = createMockFirestoreForAudit({
+      settings: {
+        system: {
+          livePrinterIp: '192.168.123.100',
+          livePrinterSettings: {
+            kitchen: { ip: '192.168.123.100', connectionType: 'IP' },
+            bill: { ip: '192.168.123.102', connectionType: 'LPT', usbPort: 'LPT1:' },
+          },
+        },
+        logs: { printLogs: [] },
+      },
+    });
+
+    const app = express() as any;
+    app.use(express.json());
+    registerPrinterRoutes(app, {
+      db,
+      storageBucket: {} as any,
+      requireStaffAuth: (_req, _res, next) => next(),
+      createRateLimiter: () => (_req, _res, next) => next(),
+      sendErrorResponse: (res, err) => res.status(500).json({ error: String(err) }),
+    });
+
+    const findLayer = (routePath: string, method: 'post' | 'put' | 'get') =>
+      app._router.stack.find(
+        (l: any) => l.route && Array.isArray(l.route.path) && l.route.path.includes(routePath) && l.route.methods[method]
+      );
+
+    const invoke = async (routePath: string, method: 'post' | 'put', reqBody: any = {}) => {
+      const layer = findLayer(routePath, method);
+      expect(layer).toBeDefined();
+      let statusCode = 200;
+      let jsonBody: any;
+      const req: any = { body: reqBody, headers: {}, ip: '127.0.0.1' };
+      const res: any = {
+        status(c: number) { statusCode = c; return this; },
+        json(b: any) { jsonBody = b; return this; },
+        send(b: any) { jsonBody = b; return this; },
+      };
+      for (const s of layer.route.stack) {
+        let nextCalled = false;
+        await s.handle(req, res, () => { nextCalled = true; });
+        if (!nextCalled && jsonBody !== undefined) break;
+      }
+      return { statusCode, jsonBody };
+    };
+
+    const prevKService = process.env.K_SERVICE;
+    const prevEmu = process.env.FUNCTIONS_EMULATOR;
+    process.env.K_SERVICE = 'sabay-api';
+    delete process.env.FUNCTIONS_EMULATOR;
+
+    try {
+      const t0 = Date.now();
+      const drawerRes = await invoke('/api/printer/open-drawer', 'post', {
+        settings: { ip: '8.8.8.8', connectionType: 'IP' }, // Attempted SSRF override must be ignored
+      });
+      const testRes = await invoke('/api/printer/test', 'post', { target: 'kitchen' });
+      const elapsedMs = Date.now() - t0;
+
+      expect(elapsedMs).toBeLessThan(500);
+      expect(drawerRes.statusCode).toBe(200);
+      expect(drawerRes.jsonBody.success).toBe(false);
+      expect(drawerRes.jsonBody.log).toContain('失敗');
+
+      expect(testRes.statusCode).toBe(200);
+      expect(testRes.jsonBody.success).toBe(false);
+      expect(testRes.jsonBody.error).toContain('失敗');
+
+      const logs = store.settings.logs.printLogs;
+      expect(logs).toHaveLength(2);
+      expect(isPrintLogFailure(logs[0])).toBe(true);
+      expect(isPrintLogFailure(logs[1])).toBe(true);
+    } finally {
+      if (prevKService === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = prevKService;
+      if (prevEmu === undefined) delete process.env.FUNCTIONS_EMULATOR;
+      else process.env.FUNCTIONS_EMULATOR = prevEmu;
+    }
+
+    // PUT /api/printer/settings syncs livePrinterIp when kitchen.ip is updated
+    const putRes = await invoke('/api/printer/settings', 'put', {
+      kitchen: { ip: '192.168.123.150', connectionType: 'IP' },
+    });
+    expect(putRes.jsonBody.success).toBe(true);
+    expect(store.settings.system.livePrinterIp).toBe('192.168.123.150');
   });
 });

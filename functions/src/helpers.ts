@@ -351,8 +351,12 @@ export function createHandleSavePrinterSettings(db: Firestore): express.RequestH
       if (bill) {
         currentSettings.bill = { ...currentSettings.bill, ...bill };
       }
+      const updatePayload: Record<string, any> = { livePrinterSettings: currentSettings };
+      if (kitchen?.ip && typeof kitchen.ip === 'string' && kitchen.ip.trim()) {
+        updatePayload.livePrinterIp = kitchen.ip.trim();
+      }
       await db.collection('settings').doc('system').set(
-        { livePrinterSettings: currentSettings },
+        updatePayload,
         { merge: true }
       );
       setCachedSettings(null);

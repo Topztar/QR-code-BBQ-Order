@@ -17,7 +17,6 @@ import { safeStorage } from '../lib/safeStorage';
 import { useKdsAudio } from '../hooks/useKdsAudio';
 import { useKDSContinuousAlarm } from '../hooks/useKDSContinuousAlarm';
 import { useKdsDictation } from '../hooks/useKdsDictation';
-import { useKdsSwipeComplete } from '../hooks/useKdsSwipeComplete';
 import { useOrderData } from '../context/OrderDataContext';
 import { stopFirebaseSync, startFirebaseSync } from '../lib/firebase';
 import { useIdleTimeout } from '../hooks/useIdleTimeout';
@@ -137,7 +136,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     announceOrderNotification,
     playOvertimeBeepSound,
     stopSpeech,
-    beepSim,
     notifyStatusChange,
     isAudioLeader,
     claimAudioLeader,
@@ -270,12 +268,43 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
 
   const kdsHeaderRef = useRef<HTMLDivElement>(null);
   const scrollToHeaderTop = useCallback(() => {
-    if (kdsHeaderRef.current) {
+    if (typeof kdsHeaderRef.current?.scrollIntoView === 'function') {
       kdsHeaderRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else {
+    } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);
+
+  // Auto-scroll to header top when a new active order arrives while enabled
+  const mountedAtRef = useRef<number>(Date.now());
+  const hasInitializedAutoScrollRef = useRef<boolean>(false);
+  const prevActiveOrderIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const activeOrders = deferredOrders.filter((o) => isActiveKdsOrder(o));
+    const currentIds = new Set(activeOrders.map((o) => o.id));
+
+    if (!hasInitializedAutoScrollRef.current) {
+      hasInitializedAutoScrollRef.current = true;
+      prevActiveOrderIdsRef.current = currentIds;
+      return;
+    }
+
+    if (autoScrollEnabled) {
+      const hadBaselineOrders = prevActiveOrderIdsRef.current.size > 0;
+      const hasNewOrder = activeOrders.some((o) => {
+        if (prevActiveOrderIdsRef.current.has(o.id)) return false;
+        if (hadBaselineOrders) return true;
+        const createdMs = Date.parse(o.createdAt || '');
+        return Number.isFinite(createdMs) && createdMs >= mountedAtRef.current - 10_000;
+      });
+      if (hasNewOrder) {
+        scrollToHeaderTop();
+      }
+    }
+
+    prevActiveOrderIdsRef.current = currentIds;
+  }, [deferredOrders, autoScrollEnabled, scrollToHeaderTop]);
 
   // Track Severely Overtime Orders (> 30 mins)
   const [overtimeCount, setOvertimeCount] = useState(0);
@@ -379,10 +408,12 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   const handleRetryPing = () => triggerPrinterPing(printerIp);
   const handleSkipPing = () => setPingState((prev) => ({ ...prev, skipped: true }));
 
-  // Status changes
+  // Status changes (synchronous ref guard prevents duplicate calls in the same event tick)
+  const processingOrderIdsRef = useRef<Set<string>>(new Set());
   const handleStatusChange = useCallback(async (orderId: string, newStatus: OrderStatus) => {
-    if (processingOrderIds.has(orderId)) return;
+    if (processingOrderIdsRef.current.has(orderId)) return;
 
+    processingOrderIdsRef.current.add(orderId);
     setProcessingOrderIds((prev) => new Set(prev).add(orderId));
     try {
       await onUpdateOrderStatus(orderId, newStatus);
@@ -390,21 +421,14 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
     } catch (e) {
       console.error('[KDS Update Status Error]', e);
     } finally {
+      processingOrderIdsRef.current.delete(orderId);
       setProcessingOrderIds((prev) => {
         const next = new Set(prev);
         next.delete(orderId);
         return next;
       });
     }
-  }, [processingOrderIds, onUpdateOrderStatus, notifyStatusChange]);
-
-  // Swipe-to-Complete drag hook (no stale closure on handleStatusChange)
-  const {
-    dragStates,
-    handleCardTouchStart,
-    handleCardTouchMove,
-    handleCardTouchEnd,
-  } = useKdsSwipeComplete({ onComplete: handleStatusChange });
+  }, [onUpdateOrderStatus, notifyStatusChange]);
 
   const handleItemStatusToggle = useCallback(async (
     orderId: string,
@@ -606,7 +630,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
           setSelectedCategory={setSelectedCategory}
           categories={categories}
           currentLang={currentLang}
-          beepSim={beepSim}
           isAudioLeader={isAudioLeader}
           claimAudioLeader={claimAudioLeader}
         />
@@ -641,10 +664,6 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
                   selectedCategory={selectedCategory}
                   printerIp={printerIp}
                   operatingHours={operatingHours}
-                  dragStates={dragStates}
-                  handleCardTouchStart={handleCardTouchStart}
-                  handleCardTouchMove={handleCardTouchMove}
-                  handleCardTouchEnd={handleCardTouchEnd}
                   getUrgencyText={getKdsUrgencyText}
                   getElapsedTime={getKdsElapsedTime}
                   getTableOccupancyElapsedTime={getTableOccupancyElapsedTime}

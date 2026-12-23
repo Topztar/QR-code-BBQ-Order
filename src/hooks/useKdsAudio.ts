@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Order, Language } from '../types';
+import { Language } from '../types';
 import {
   unlockAudio,
   playOrderChimeSound,
@@ -38,7 +38,6 @@ export function useKdsAudio(currentLang: Language = 'zh') {
       return true;
     }
   });
-  const [beepSim, setBeepSim] = useState<boolean>(false);
 
   const isMountedRef = useRef<boolean>(true);
   useEffect(() => {
@@ -71,12 +70,6 @@ export function useKdsAudio(currentLang: Language = 'zh') {
     };
   }, []);
 
-  const handleUnlockAudio = useCallback(async () => {
-    await unlockAudio();
-    setAudioNeedsUnlock(false);
-    playStatusBeepSound();
-  }, []);
-
   const handleToggleTts = useCallback(async () => {
     const nextState = !ttsEnabled;
     setTtsEnabled(nextState);
@@ -102,52 +95,8 @@ export function useKdsAudio(currentLang: Language = 'zh') {
     }
   }, [ttsEnabled, currentLang]);
 
-  /**
-   * Play high-frequency chime tone + announce table or takeout number via TTS
-   */
-  const notifyNewOrders = useCallback(
-    (newOrders: Order[]) => {
-      if (!newOrders || newOrders.length === 0) return;
-
-      // 👑 Leader Election: Only the elected leader tab announces to prevent audio overlap
-      if (!isAudioLeader) return;
-
-      if (ttsEnabled) {
-        // High-frequency chime followed sequentially by multilingual TTS (桌號 / 外帶單號)
-        const text = formatOrderAnnouncementText(newOrders, currentLang);
-        announceOrderNotification(text, true, currentLang);
-      } else {
-        // High-frequency chime only
-        playOrderChimeSound();
-      }
-
-      setBeepSim(true);
-      setTimeout(() => {
-        if (isMountedRef.current) {
-          setBeepSim(false);
-        }
-      }, 3000);
-    },
-    [ttsEnabled, currentLang, isAudioLeader]
-  );
-
-  const notifyNewOrder = useCallback(
-    (order?: Order) => {
-      if (order) {
-        notifyNewOrders([order]);
-      }
-    },
-    [notifyNewOrders]
-  );
-
   const notifyStatusChange = useCallback(() => {
     playStatusBeepSound();
-    setBeepSim(true);
-    setTimeout(() => {
-      if (isMountedRef.current) {
-        setBeepSim(false);
-      }
-    }, 800);
   }, []);
 
   return {
@@ -155,12 +104,7 @@ export function useKdsAudio(currentLang: Language = 'zh') {
     setTtsEnabled,
     audioNeedsUnlock,
     setAudioNeedsUnlock,
-    beepSim,
-    setBeepSim,
-    handleUnlockAudio,
     handleToggleTts,
-    notifyNewOrders,
-    notifyNewOrder,
     notifyStatusChange,
     announceOrderNotification,
     playOrderChimeSound,

@@ -549,6 +549,10 @@ describe('KDS Paid Order Convergence & Part 3 Anti-Rollback Regression Suite', (
       />
     );
 
+    // Printer card is explicitly labeled as Kitchen Printer (not Bill Printer)
+    expect(screen.getByText('LAN KITCHEN PRINTER')).toBeTruthy();
+    expect(screen.queryByText('LAN BILL PRINTER')).toBeNull();
+
     // Accounting items excluded from KDS sold-out menu list
     expect(screen.getByText('泰式烤豬肉串')).toBeTruthy();
     expect(screen.queryByText('客家幣')).toBeNull();
@@ -586,5 +590,81 @@ describe('KDS Paid Order Convergence & Part 3 Anti-Rollback Regression Suite', (
     expect(screen.getByText('🚨 高峰擁擠')).toBeTruthy();
     expect(screen.getByText('20:00')).toBeTruthy();
     expect(screen.getByText('💤 廚道閒置')).toBeTruthy();
+  });
+
+  it('KdsTicketCard swipe-to-complete fires handleStatusChange exactly once (no duplicate API call)', () => {
+    const handleStatusChange = vi.fn();
+    const order: Order = {
+      id: 'ORD-SWIPE-ONCE',
+      tableNumber: '2',
+      items: [{ id: 'it-1', menuItemId: 'dish-1', name: { zh: '炭烤牛肋條', en: 'Beef' }, price: 120, qty: 1, isCompleted: false, customization: { spiciness: 0, notes: '' } }],
+      subtotal: 120,
+      serviceCharge: 0,
+      total: 120,
+      status: 'preparing',
+      createdAt: new Date().toISOString(),
+      customerAvatar: '',
+      paymentMethod: 'cash',
+      isMember: false,
+      isPaid: false,
+    };
+
+    const { container } = render(
+      <KdsTicketCard
+        order={order}
+        menuItems={[]}
+        categories={[]}
+        tables={[]}
+        reservations={[]}
+        currentLang="zh"
+        t={(k) => k}
+        selectedCategory="all"
+        printerIp="192.168.123.100"
+        getUrgencyText={() => ({ text: '正常', style: 'text-emerald-400' })}
+        getElapsedTime={() => ({ mins: 1, text: '1 分', style: 'text-white' })}
+        getTableOccupancyElapsedTime={() => null}
+        isOrderLateForPrepTime={() => ({ isLate: false })}
+        collapsedOrders={new Set()}
+        toggleOrderCollapse={vi.fn()}
+        editingOrderId={null}
+        setEditingOrderId={vi.fn()}
+        editingTableValue=""
+        setEditingTableValue={vi.fn()}
+        onUpdateTableNumber={vi.fn()}
+        setQuickViewOrder={vi.fn()}
+        setPrintConfirmData={vi.fn()}
+        toggleFlagState={vi.fn()}
+        flaggingOrderId={null}
+        setFlaggingOrderId={vi.fn()}
+        flagReasonInput=""
+        setFlagReasonInput={vi.fn()}
+        flagError={null}
+        setFlagError={vi.fn()}
+        submitFlagReason={vi.fn()}
+        handleItemStatusToggle={vi.fn()}
+        startDictation={vi.fn()}
+        dictatingOrderId={null}
+        isDictating={false}
+        dictatedText=""
+        setDictatedText={vi.fn()}
+        noteError={null}
+        cancelDictation={vi.fn()}
+        stopRecordingAndParse={vi.fn()}
+        saveDictatedNote={vi.fn()}
+        clearQuickNote={vi.fn()}
+        handleStatusChange={handleStatusChange}
+        processingOrderIds={new Set()}
+      />
+    );
+
+    const card = container.querySelector('#kds-card-ORD-SWIPE-ONCE')!;
+    expect(card).toBeTruthy();
+
+    fireEvent.mouseDown(card, { clientX: 20 });
+    fireEvent.mouseMove(card, { clientX: 220 });
+    fireEvent.mouseUp(card);
+
+    expect(handleStatusChange).toHaveBeenCalledTimes(1);
+    expect(handleStatusChange).toHaveBeenCalledWith('ORD-SWIPE-ONCE', 'completed');
   });
 });
