@@ -44,11 +44,15 @@ export function registerOrderKdsRoutes(app: express.Express, ctx: OrderRouteCont
     }
 
     const currentVersion = order.version || 0;
+    const targetItem = Array.isArray(order.items)
+      ? order.items.find((it: any) => it?.id === itemId)
+      : undefined;
     const conflictCheck = checkItemCompleteConcurrency(
       expectedVersion,
       currentVersion,
       order.lastUpdatedBy?.role,
-      modifier?.role
+      modifier?.role,
+      (targetItem as any)?.lastUpdatedByRole ?? null
     );
     if (conflictCheck.hasConflict) {
       return res.status(409).json({
@@ -75,57 +79,46 @@ export function registerOrderKdsRoutes(app: express.Express, ctx: OrderRouteCont
     res.json(order);
   });
 
-  // --- KDS Mutex Lock Session in Local Mode (via @sabay/shared evaluateKdsLease) ---
-  let localKdsSession: KdsSession = {
-    activeKitchenDeviceId: null,
-    lastHeartbeat: null,
-    claimedAt: null,
-    leaseExpiresAt: null,
-  };
+  // --- Multi-Device KDS Presence in Local Mode (supports concurrent kitchen stations) ---
+  const localKdsSessions = new Map<string, KdsSession>();
 
   app.post('/api/kds/claim-kitchen', (req, res) => {
-    const { deviceId, force } = req.body;
+    const { deviceId } = req.body;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const evalResult = evaluateKdsLease(localKdsSession, deviceId, Date.now(), Boolean(force), LEASE_DURATION_MS);
-    if (!evalResult.allowed) {
-      return res.status(409).json({
-        error: '目前已有其他平板登入為【廚房】角色',
-        activeKitchenDeviceId: evalResult.activeKitchenDeviceId,
-        lastHeartbeat: evalResult.lastHeartbeat,
-      });
-    }
-
-    localKdsSession = evalResult.nextSession;
-    res.json({ success: true, session: localKdsSession });
+    const now = Date.now();
+    const nextSession: KdsSession = {
+      activeKitchenDeviceId: deviceId,
+      lastHeartbeat: new Date(now).toISOString(),
+      claimedAt: new Date(now).toISOString(),
+      leaseExpiresAt: new Date(now + LEASE_DURATION_MS).toISOString(),
+    };
+    localKdsSessions.set(deviceId, nextSession);
+    res.json({ success: true, session: nextSession });
   });
 
   app.post('/api/kds/heartbeat', (req, res) => {
     const { deviceId } = req.body;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    if (localKdsSession.activeKitchenDeviceId !== deviceId) {
-      return res.status(403).json({ error: '您的廚房角色已被其他裝置取代', code: 'PREEMPTED' });
-    }
+    const now = Date.now();
+    const existing = localKdsSessions.get(deviceId);
+    const nextSession: KdsSession = {
+      activeKitchenDeviceId: deviceId,
+      claimedAt: existing?.claimedAt || new Date(now).toISOString(),
+      lastHeartbeat: new Date(now).toISOString(),
+      leaseExpiresAt: new Date(now + LEASE_DURATION_MS).toISOString(),
+    };
+    localKdsSessions.set(deviceId, nextSession);
 
-    const evalResult = evaluateKdsLease(localKdsSession, deviceId, Date.now(), false, LEASE_DURATION_MS);
-    localKdsSession = evalResult.nextSession;
-
-    res.json({ success: true, session: localKdsSession });
+    res.json({ success: true, session: nextSession });
   });
 
   app.post('/api/kds/release-kitchen', (req, res) => {
     const { deviceId } = req.body;
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    if (localKdsSession.activeKitchenDeviceId === deviceId) {
-      localKdsSession = {
-        ...localKdsSession,
-        activeKitchenDeviceId: null,
-        leaseExpiresAt: null,
-      };
-    }
-
+    localKdsSessions.delete(deviceId);
     res.json({ success: true, message: '廚房角色已成功釋放' });
   });
 }

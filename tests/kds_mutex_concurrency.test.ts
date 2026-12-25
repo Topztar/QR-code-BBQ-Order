@@ -69,14 +69,14 @@ describe('KDS Mutex Lock Lease & Concurrency OCC Verification', () => {
       expect(res.getData().session.activeKitchenDeviceId).toBe('tablet-kitchen-01');
     });
 
-    it('returns 409 Conflict if a second device attempts to claim without force flag', () => {
+    it('allows a second kitchen device to claim concurrently without kicking out the first device', () => {
       const req: any = { body: { deviceId: 'tablet-staff-02', force: false } };
       const res = createMockRes();
 
       claimLayer.route.stack[0].handle(req, res);
-      expect(res.getStatus()).toBe(409);
-      expect(res.getData().error).toContain('目前已有其他平板登入為【廚房】角色');
-      expect(res.getData().activeKitchenDeviceId).toBe('tablet-kitchen-01');
+      expect(res.getStatus()).toBe(200);
+      expect(res.getData().success).toBe(true);
+      expect(res.getData().session.activeKitchenDeviceId).toBe('tablet-staff-02');
     });
 
     it('preempts and grants kitchen role if second device claims with force: true', () => {
@@ -93,15 +93,15 @@ describe('KDS Mutex Lock Lease & Concurrency OCC Verification', () => {
   describe('POST /api/kds/heartbeat', () => {
     const heartbeatLayer = findRoute('/api/kds/heartbeat', 'post');
 
-    it('rejects heartbeat from demoted/preempted device with 403', () => {
+    it('keeps heartbeat active for first kitchen device even after second kitchen device joins', () => {
       expect(heartbeatLayer).toBeDefined();
-      // tablet-kitchen-01 was preempted by tablet-staff-02
       const req: any = { body: { deviceId: 'tablet-kitchen-01' } };
       const res = createMockRes();
 
       heartbeatLayer.route.stack[0].handle(req, res);
-      expect(res.getStatus()).toBe(403);
-      expect(res.getData().error).toContain('您的廚房角色已被其他裝置取代');
+      expect(res.getStatus()).toBe(200);
+      expect(res.getData().success).toBe(true);
+      expect(res.getData().session.activeKitchenDeviceId).toBe('tablet-kitchen-01');
     });
 
     it('accepts and extends heartbeat lease for active holding device', () => {

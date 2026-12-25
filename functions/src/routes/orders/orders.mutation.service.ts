@@ -269,12 +269,16 @@ export async function toggleOrderItemCompleteTransaction(
 
     const order = docSnap.data() as any;
     const currentVersion = order.version || 0;
+    const targetItem = Array.isArray(order.items)
+      ? order.items.find((it: any) => it?.id === itemId)
+      : undefined;
 
     const conflictCheck = checkItemCompleteConcurrency(
       expectedVersion,
       currentVersion,
       order.lastUpdatedBy?.role,
-      modifier?.role
+      modifier?.role,
+      targetItem?.lastUpdatedByRole ?? null
     );
     if (conflictCheck.hasConflict) {
       const err: any = new Error('CONCURRENCY_CONFLICT');

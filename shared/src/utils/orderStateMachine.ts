@@ -210,6 +210,7 @@ export function computeOrderItemCompletionUpdates(
       ...it,
       isCompleted: nextCompleted,
       isPrepared: nextPrepared,
+      ...(modifier?.role ? { lastUpdatedByRole: modifier.role, lastUpdatedAt: nowIso } : {}),
     };
   });
 

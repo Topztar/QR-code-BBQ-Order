@@ -217,7 +217,7 @@ export function registerTablesRoutes(app: express.Express, ctx: TablesRouteConte
       return res.status(401).json({ error: '未授權存取：憑證格式不正確' });
     }
     if (!isLocalStaffRequest(req)) {
-      return res.status(403).json({ error: '安全憑證無效或已過期，請確認管理員權限' });
+      return res.status(401).json({ error: '安全憑證無效或已過期，請確認管理員權限' });
     }
     res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
     cleanupUnlistedReservationData();

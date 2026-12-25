@@ -2,7 +2,17 @@ import express from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import * as crypto from 'crypto';
 import { getTaipeiTimeComponents } from '@sabay/shared';
-import { hashPin, safeConstantTimeEqual, recordActiveSessionToken, getOrMigrateStaffPinHash, updateStaffPin } from '../auth';
+import {
+  hashPin,
+  safeConstantTimeEqual,
+  recordActiveSessionToken,
+  revokeSessionToken,
+  getOrMigrateStaffPinHash,
+  updateStaffPin,
+  requireStaffRole,
+  type StaffSessionInfo,
+} from '../auth';
+import { isValidStaffRole, type StaffRole } from '@sabay/shared';
 import { createDualPrefixRouter, type RouteContext } from './routeHelpers';
 
 export type { RouteContext };
@@ -25,8 +35,25 @@ get('/push-notifications', async (_req, res) => {
 
 // --- POST/PUT/DELETE APIs ---
 
-get('/staff/verify', requireStaffAuth, (_req, res) => {
-  res.json({ valid: true });
+get('/staff/verify', requireStaffAuth, (req, res) => {
+  const session = (req as any).staffSession as StaffSessionInfo | undefined;
+  res.json({
+    valid: true,
+    role: session?.role || 'admin',
+    deviceId: session?.deviceId || null,
+    tabId: session?.tabId || null,
+  });
+});
+
+post('/staff/logout', async (req, res) => {
+  const authHeader = req?.headers?.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split('Bearer ')[1]?.trim();
+    if (token) {
+      await revokeSessionToken(db, token);
+    }
+  }
+  return res.json({ success: true });
 });
 
 post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
@@ -40,7 +67,7 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
   }
 
   try {
-    const { storedHash, credsRef, credsData } = await getOrMigrateStaffPinHash(db);
+    const { storedHash, rolePinHashes, credsRef, credsData } = await getOrMigrateStaffPinHash(db);
 
     // 🛡️ 檢查是否處於暴力破解鎖定狀態
     const now = Date.now();
@@ -59,11 +86,28 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
     const currentFailedAttempts = (lockedUntil && now >= lockedUntil) ? 0 : (credsData.failedAttempts || 0);
 
     const inputHash = hashPin(pin);
-    if (safeConstantTimeEqual(inputHash, storedHash)) {
+    let resolvedRole: StaffRole | null = null;
+    for (const candidateRole of ['cashier', 'kitchen', 'staff'] as const) {
+      const rHash = rolePinHashes[candidateRole];
+      if (rHash && safeConstantTimeEqual(inputHash, rHash)) {
+        resolvedRole = candidateRole;
+        break;
+      }
+    }
+    if (!resolvedRole && safeConstantTimeEqual(inputHash, storedHash)) {
+      resolvedRole = isValidStaffRole(body.role) ? body.role : 'admin';
+    }
+
+    if (resolvedRole) {
       const sessionToken = `st_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
       const tokenExpiresAt = now + (8 * 60 * 60 * 1000); // 8 小時有效期
 
-      await recordActiveSessionToken(db, sessionToken, tokenExpiresAt);
+      const session = await recordActiveSessionToken(db, sessionToken, tokenExpiresAt, {
+        deviceId: typeof body.deviceId === 'string' ? body.deviceId : undefined,
+        tabId: typeof body.tabId === 'string' ? body.tabId : undefined,
+        role: resolvedRole,
+        stationId: typeof body.stationId === 'string' ? body.stationId : null,
+      });
       await credsRef.set({
         failedAttempts: 0,
         lockedUntil: null
@@ -71,7 +115,12 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
 
       let firebaseCustomToken = null;
       try {
-        firebaseCustomToken = await getAuth().createCustomToken('staff-user', { staff: true });
+        // 使用同瀏覽器穩定的 deviceId 雜湊作為 UID，避免多頁籤共用 IndexedDB Auth 時互踩
+        const deviceUidHash = crypto.createHash('sha256').update(session.deviceId).digest('hex').slice(0, 16);
+        firebaseCustomToken = await getAuth().createCustomToken(`staff_${deviceUidHash}`, {
+          staff: true,
+          deviceId: session.deviceId,
+        });
       } catch (tokenErr) {
         console.warn('[Staff Auth] Failed to generate Firebase custom token:', tokenErr);
       }
@@ -80,7 +129,10 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
         success: true,
         access_token: sessionToken,
         firebase_custom_token: firebaseCustomToken,
-        expires_in: 28800
+        expires_in: 28800,
+        role: resolvedRole,
+        device_id: session.deviceId,
+        tab_id: session.tabId,
       });
     }
 
@@ -121,13 +173,17 @@ post('/staff/pin/verify', pinRateLimiter, async (req, res) => {
   }
 });
 
-// 36. Update Staff PIN
-put('/staff/pin', requireStaffAuth, async (req, res) => {
-  const { currentPin, newPin } = req.body;
+// 36. Update Staff PIN (Admin only; supports optional targetRole for role-specific PINs)
+put('/staff/pin', requireStaffAuth, requireStaffRole('admin'), async (req, res) => {
+  const { currentPin, newPin, targetRole } = req.body;
+  const session = (req as any).staffSession as StaffSessionInfo | undefined;
   try {
-    const result = await updateStaffPin(db, currentPin, newPin, '目前金鑰輸入錯誤！');
+    const result = await updateStaffPin(db, currentPin, newPin, '目前金鑰輸入錯誤！', {
+      keepTokenHash: session?.tokenHash,
+      targetRole: isValidStaffRole(targetRole) ? targetRole : undefined,
+    });
     if (!result.ok) {
-      return res.status(result.status).json({ error: result.error });
+      return res.status(result.status || 400).json({ error: result.error });
     }
     return res.json({ success: true, message: result.message });
   } catch (error) {

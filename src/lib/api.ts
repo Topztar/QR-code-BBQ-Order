@@ -8,7 +8,11 @@ let _appCheckTokenExpiry: number = 0;
 export const getAuthHeader = async (opts: { skipAuth?: boolean; skipAppCheck?: boolean } = {}) => {
   const headers: Record<string, string> = {};
   if (!opts.skipAuth) {
-    const token = safeStorage.getItem('sabay_jwt_token') || safeSessionStorage.getItem('staff_token');
+    // 嚴格以 sessionStorage 為優先（避免殘留舊 localStorage Token 覆蓋剛登入的新 Session）
+    const token =
+      safeSessionStorage.getItem('sabay_jwt_token') ||
+      safeSessionStorage.getItem('staff_token') ||
+      safeStorage.getItem('sabay_jwt_token');
     if (token) headers['Authorization'] = `Bearer ${token}`;
   }
 
@@ -57,6 +61,8 @@ export const apiFetch = async (url: string, options: any = {}) => {
       ...options.headers,
       ...authHeaders,
     };
+    const sentAuthHeader = typeof headers['Authorization'] === 'string' ? headers['Authorization'] : '';
+    const sentToken = sentAuthHeader.startsWith('Bearer ') ? sentAuthHeader.slice(7).trim() : '';
 
     let signal = controller.signal;
     if (options.signal) {
@@ -73,10 +79,18 @@ export const apiFetch = async (url: string, options: any = {}) => {
 
     // 🛡️ 區分 401 (認證失效) 與 403 (權限不足/規則拒絕)
     if (response.status === 401) {
-      // 401 Unauthorized: 憑證已過期或失效，徹底清除所有快取並派發登出事件
-      clearStaffSessionTokens();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('sabay_auth_expired', { detail: { url, status: 401 } }));
+      // 僅當「發出請求時的 Token」與「目前分頁最新 Token」完全一致時才清除並廣播登出，
+      // 防止登入前殘留的背景請求遲到回傳 401 誤殺剛登入成功的新工作階段！
+      const currentToken =
+        safeSessionStorage.getItem('sabay_jwt_token') ||
+        safeSessionStorage.getItem('staff_token') ||
+        safeStorage.getItem('sabay_jwt_token') ||
+        '';
+      if (sentToken && sentToken === currentToken) {
+        clearStaffSessionTokens();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sabay_auth_expired', { detail: { url, status: 401 } }));
+        }
       }
     } else if (response.status === 403) {
       // 403 Forbidden: 憑證有效但操作被拒 (如權限不符或業務規則限制)，保留憑證不觸發無限登出迴圈

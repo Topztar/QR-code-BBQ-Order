@@ -96,19 +96,35 @@ class SafeStorage implements Storage {
 export const safeStorage = new SafeStorage('localStorage');
 export const safeSessionStorage = new SafeStorage('sessionStorage');
 
+export function getOrCreateBrowserDeviceId(): string {
+  const existing = safeStorage.getItem('sabay_device_id');
+  if (existing) return existing;
+  const generated = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  safeStorage.setItem('sabay_device_id', generated);
+  return generated;
+}
+
+export function getOrCreateTabSessionId(): string {
+  const existing = safeSessionStorage.getItem('sabay_tab_id');
+  if (existing) return existing;
+  const generated = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  safeSessionStorage.setItem('sabay_tab_id', generated);
+  return generated;
+}
+
 export function clearStaffSessionTokens(): void {
-  try {
-    localStorage.removeItem('sabay_jwt_token');
-    localStorage.removeItem('sabay-staff-auth');
-    localStorage.removeItem('staff_token');
-    localStorage.removeItem('sabay-staff-active-tab');
-    localStorage.removeItem('sabay-staff-subtab');
-    sessionStorage.removeItem('staff_token');
-    sessionStorage.removeItem('sabay_jwt_token');
-    sessionStorage.removeItem('sabay-staff-auth');
-    sessionStorage.removeItem('sabay-staff-active-tab');
-    sessionStorage.removeItem('sabay-staff-subtab');
-  } catch {}
+  const keys = [
+    'sabay_jwt_token',
+    'sabay-staff-auth',
+    'staff_token',
+    'sabay_staff_role',
+    'sabay-staff-active-tab',
+    'sabay-staff-subtab',
+  ];
+  for (const key of keys) {
+    safeStorage.removeItem(key);
+    safeSessionStorage.removeItem(key);
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('sabay_auth_changed', { detail: { isAuthenticated: false } }));
   }

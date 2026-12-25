@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'crypto';
+import { isValidStaffRole, type StaffRole } from '@sabay/shared';
 
 export interface StaffRouteContext {
   getLiveStaffPin: () => string;
@@ -9,8 +10,14 @@ export interface StaffRouteContext {
   pinSalt?: string;
 }
 
-const MAX_LOCAL_SESSIONS = 12;
-const localStaffSessions = new Map<string, number>(); // token -> expiresAt
+interface LocalStaffSession {
+  expiresAt: number;
+  role: StaffRole;
+  deviceId: string;
+  tabId: string;
+}
+
+const localStaffSessions = new Map<string, LocalStaffSession>(); // token -> session
 
 function safeLocalConstantTimeEqual(a: string | undefined | null, b: string | undefined | null): boolean {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) return false;
@@ -20,32 +27,45 @@ function safeLocalConstantTimeEqual(a: string | undefined | null, b: string | un
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function registerLocalStaffToken(token: string, ttlMs: number = 8 * 60 * 60 * 1000): void {
+function registerLocalStaffToken(
+  token: string,
+  meta: { role?: StaffRole; deviceId?: string; tabId?: string } = {},
+  ttlMs: number = 8 * 60 * 60 * 1000
+): LocalStaffSession {
   const now = Date.now();
-  for (const [k, exp] of localStaffSessions.entries()) {
-    if (exp <= now) localStaffSessions.delete(k);
+  const deviceId = meta.deviceId || `dev_${token.slice(0, 12)}`;
+  const tabId = meta.tabId || `tab_${token.slice(0, 12)}`;
+  const role: StaffRole = isValidStaffRole(meta.role) ? meta.role : 'admin';
+
+  for (const [k, s] of localStaffSessions.entries()) {
+    if (s.expiresAt <= now) {
+      localStaffSessions.delete(k);
+    } else if (meta.deviceId && meta.tabId && s.deviceId === deviceId && s.tabId === tabId) {
+      localStaffSessions.delete(k);
+    }
   }
-  while (localStaffSessions.size >= MAX_LOCAL_SESSIONS) {
-    const oldestKey = localStaffSessions.keys().next().value;
-    if (!oldestKey) break;
-    localStaffSessions.delete(oldestKey);
+  const session: LocalStaffSession = { expiresAt: now + ttlMs, role, deviceId, tabId };
+  localStaffSessions.set(token, session);
+  return session;
+}
+
+function getLocalStaffSession(token: string | undefined | null): LocalStaffSession | null {
+  if (!token || typeof token !== 'string') return null;
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+  const now = Date.now();
+  for (const [storedToken, session] of localStaffSessions.entries()) {
+    if (safeLocalConstantTimeEqual(storedToken, trimmed)) {
+      if (session.expiresAt > now) return session;
+      localStaffSessions.delete(storedToken);
+      return null;
+    }
   }
-  localStaffSessions.set(token, now + ttlMs);
+  return null;
 }
 
 function isLocalStaffTokenValid(token: string | undefined | null): boolean {
-  if (!token || typeof token !== 'string') return false;
-  const trimmed = token.trim();
-  if (!trimmed) return false;
-  const now = Date.now();
-  for (const [storedToken, exp] of localStaffSessions.entries()) {
-    if (safeLocalConstantTimeEqual(storedToken, trimmed)) {
-      if (exp > now) return true;
-      localStaffSessions.delete(storedToken);
-      return false;
-    }
-  }
-  return false;
+  return getLocalStaffSession(token) !== null;
 }
 
 export function isLocalStaffRequest(req: express.Request): boolean {
@@ -72,14 +92,24 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
       return res.status(401).json({ valid: false, error: '未授權存取：缺少有效安全憑證 (Unauthorized)' });
     }
     const token = authHeader.split('Bearer ')[1]?.trim();
-    if (isLocalStaffTokenValid(token)) {
-      return res.json({ valid: true });
+    const session = getLocalStaffSession(token);
+    if (session) {
+      return res.json({ valid: true, role: session.role, deviceId: session.deviceId, tabId: session.tabId });
     }
     return res.status(401).json({ valid: false, error: '安全憑證無效或已過期' });
   });
 
+  app.post('/api/staff/logout', (req, res) => {
+    const authHeader = req?.headers?.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split('Bearer ')[1]?.trim();
+      if (token) localStaffSessions.delete(token);
+    }
+    return res.json({ success: true });
+  });
+
   app.post('/api/staff/pin/verify', (req, res) => {
-    const { pin } = req.body;
+    const { pin, role, deviceId, tabId } = req.body;
     if (!pin || typeof pin !== 'string') {
       return res.status(400).json({ success: false, error: '請輸入有效的 6 位數金鑰' });
     }
@@ -107,8 +137,18 @@ export function registerStaffRoutes(app: express.Express, ctx: StaffRouteContext
       staffFailedAttempts = 0;
       staffLockedUntil = null;
       const sessionToken = `st_${Date.now()}_${crypto.randomBytes(16).toString('hex')}`;
-      registerLocalStaffToken(sessionToken);
-      return res.json({ success: true, access_token: sessionToken });
+      const session = registerLocalStaffToken(sessionToken, {
+        role: isValidStaffRole(role) ? role : 'admin',
+        deviceId: typeof deviceId === 'string' ? deviceId : undefined,
+        tabId: typeof tabId === 'string' ? tabId : undefined,
+      });
+      return res.json({
+        success: true,
+        access_token: sessionToken,
+        role: session.role,
+        device_id: session.deviceId,
+        tab_id: session.tabId,
+      });
     }
 
     staffFailedAttempts++;

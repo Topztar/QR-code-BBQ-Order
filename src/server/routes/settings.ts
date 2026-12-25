@@ -268,15 +268,8 @@ export function registerSettingsRoutes(app: express.Express, ctx: SettingsRouteC
   });
 
   app.post('/api/settings/version', (req, res) => {
-    const authHeader = req.headers.authorization;
-    if (authHeader) {
-      if (!authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({ error: '未授權存取：憑證格式不正確' });
-      }
-      const token = authHeader.split('Bearer ')[1]?.trim();
-      if (token && !token.startsWith('st_') && token !== 'authenticated') {
-        return res.status(403).json({ error: '安全憑證無效或已過期，請確認管理員權限' });
-      }
+    if (!isLocalStaffRequest(req)) {
+      return res.status(401).json({ error: '未授權存取：安全憑證無效或已過期' });
     }
 
     const { version } = req.body;

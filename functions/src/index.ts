@@ -335,6 +335,18 @@ export const autoDeleteExpiredIdempotencyKeys = onSchedule(
       } else {
         console.log('[AutoDeleteIdempotency] No expired idempotency keys found.');
       }
+
+      // 順帶清理已過期的多設備 staff_sessions 文件（複用既有排程，額外成本 $0）
+      const expiredSessionsSnap = await db.collection('staff_sessions')
+        .where('expiresAt', '<=', Date.now())
+        .limit(500)
+        .get();
+      if (!expiredSessionsSnap.empty) {
+        const sessBatch = db.batch();
+        expiredSessionsSnap.docs.forEach((doc) => sessBatch.delete(doc.ref));
+        await sessBatch.commit();
+        console.log(`[AutoDeleteIdempotency] Successfully erased ${expiredSessionsSnap.size} expired staff_sessions.`);
+      }
     } catch (err: any) {
       console.error('[AutoDeleteIdempotency Error] Failed to delete expired idempotency keys:', err);
     }

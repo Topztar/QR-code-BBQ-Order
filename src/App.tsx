@@ -1,4 +1,5 @@
 import React, { useState, useEffect, Suspense, useMemo, useCallback, startTransition } from 'react';
+import { canStaffRoleAccessTab, getDefaultPathForStaffRole, type StaffRole } from '@sabay/shared';
 import { Language } from './types';
 import { resumeOfflineQueue } from './lib/offlineQueue';
 import { safeStorage, safeSessionStorage } from './lib/safeStorage';
@@ -68,6 +69,7 @@ function AppContent({
   });
 
   const [isStaff, setIsStaff] = useState<boolean>(() => sessionAuth.isAuthenticated());
+  const [staffRole, setStaffRole] = useState<StaffRole>(() => sessionAuth.getRole());
   const [showContactDetails, setShowContactDetails] = useState<boolean>(false);
 
   useEffect(() => {
@@ -78,6 +80,7 @@ function AppContent({
     };
     const handleAuthChanged = () => {
       setIsStaff(sessionAuth.isAuthenticated());
+      setStaffRole(sessionAuth.getRole());
     };
     window.addEventListener('sabay_auth_expired', handleAuthExpired);
     window.addEventListener('sabay_auth_changed', handleAuthChanged);
@@ -112,7 +115,7 @@ function AppContent({
   }, [navigateTo]);
 
   const handleStaffLogout = useCallback(() => {
-    sessionAuth.clear();
+    void sessionAuth.logout();
     setIsStaff(false);
     navigateTo('/', { replace: true });
   }, [navigateTo]);
@@ -231,6 +234,7 @@ function AppContent({
         adminSubTab={adminSubTab}
         isAtStaffPath={isAtStaffPath}
         isStaff={isStaff}
+        staffRole={staffRole}
         lang={lang}
         onLanguageChange={handleLanguageChange}
         onStaffTabSwitch={handleStaffTabSwitch}
@@ -270,10 +274,22 @@ function AppContent({
               <ErrorBoundary fallbackTitle="員工登入門戶載入異常" fallbackMessage="安全驗證門戶載入遇到問題，請點擊下方按鈕重試。">
                 <Suspense fallback={<ViewLoadingFallback />}>
                   <StaffLoginGate
-                    onLoginSuccess={() => {
+                    defaultRole={activeTab === 'kitchen' ? 'kitchen' : activeTab === 'cashier' ? 'cashier' : 'admin'}
+                    onLoginSuccess={(role) => {
+                      const resolvedRole: StaffRole = role || sessionAuth.getRole();
                       setIsStaff(true);
+                      setStaffRole(resolvedRole);
                       resumeOfflineQueue();
-                      handleStaffTabSwitch('/admin?tab=stats', 'admin', 'stats');
+                      // 若原造訪路徑在角色權限內（如直接開 /kitchen 或 /cashier），留駐原路徑；否則導向角色預設工作台
+                      if (canStaffRoleAccessTab(resolvedRole, activeTab)) {
+                        const targetPath = activeTab === 'admin'
+                          ? `/admin?tab=${adminSubTab || 'stats'}`
+                          : `/${activeTab}`;
+                        handleStaffTabSwitch(targetPath, activeTab, activeTab === 'admin' ? (adminSubTab || 'stats') : activeTab === 'cashier' ? 'cashier' : undefined);
+                      } else {
+                        const def = getDefaultPathForStaffRole(resolvedRole);
+                        handleStaffTabSwitch(def.path, def.tab, def.subTab);
+                      }
                     }}
                     onCancel={() => {
                       setActiveTab('customer');

@@ -297,11 +297,6 @@ const ManagerEodTab: React.FC<ManagerEodTabProps> = ({
     clearOfflineQueue();
 
     sessionAuth.clear();
-    localStorage.removeItem('staff_token');
-    localStorage.removeItem('sabay_jwt_token');
-    localStorage.removeItem('sabay-staff-auth');
-    localStorage.removeItem('sabay-staff-active-tab');
-    localStorage.removeItem('sabay-staff-subtab');
     localStorage.removeItem('google-current-member');
     localStorage.removeItem('line-profile');
 

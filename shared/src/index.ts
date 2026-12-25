@@ -147,14 +147,58 @@ const orderCalculationService = {
 };
 export { orderCalculationService };
 
+export type StaffRole = 'admin' | 'cashier' | 'kitchen' | 'staff';
+
+export const STAFF_ROLES: readonly StaffRole[] = ['admin', 'cashier', 'kitchen', 'staff'] as const;
+
+export function isValidStaffRole(value: unknown): value is StaffRole {
+  return typeof value === 'string' && (STAFF_ROLES as readonly string[]).includes(value);
+}
+
+export function getDefaultPathForStaffRole(role: StaffRole): {
+  path: string;
+  tab: 'kitchen' | 'admin' | 'cashier';
+  subTab?: 'stats' | 'cashier';
+} {
+  switch (role) {
+    case 'kitchen':
+      return { path: '/kitchen', tab: 'kitchen' };
+    case 'cashier':
+      return { path: '/cashier', tab: 'cashier', subTab: 'cashier' };
+    case 'staff':
+      return { path: '/kitchen', tab: 'kitchen' };
+    case 'admin':
+    default:
+      return { path: '/admin?tab=stats', tab: 'admin', subTab: 'stats' };
+  }
+}
+
+export function canStaffRoleAccessTab(
+  role: StaffRole | undefined | null,
+  tab: 'customer' | 'kitchen' | 'admin' | 'cashier'
+): boolean {
+  if (tab === 'customer') return true;
+  const resolved: StaffRole = isValidStaffRole(role) ? role : 'admin';
+  if (resolved === 'admin') return true;
+  if (resolved === 'cashier') return tab === 'cashier' || tab === 'kitchen';
+  if (resolved === 'kitchen') return tab === 'kitchen';
+  if (resolved === 'staff') return tab === 'kitchen';
+  return false;
+}
+
 export function checkItemCompleteConcurrency(
   expectedVersion: number | undefined | null,
   currentVersion: number,
   lastUpdatedByRole: string | undefined | null,
-  modifierRole: string | undefined | null
+  modifierRole: string | undefined | null,
+  itemLastUpdatedByRole?: string | undefined | null
 ): { hasConflict: boolean; errorMessage?: string } {
   if (typeof expectedVersion === 'number' && expectedVersion < currentVersion) {
-    if (lastUpdatedByRole === 'kitchen' && modifierRole === 'staff') {
+    // When item-level provenance is provided, only reject if THIS specific item was last updated by kitchen
+    // (allows concurrent updates to DIFFERENT items on the same order across stations without false 409s).
+    const effectiveUpdaterRole =
+      itemLastUpdatedByRole !== undefined ? itemLastUpdatedByRole : lastUpdatedByRole;
+    if (effectiveUpdaterRole === 'kitchen' && modifierRole === 'staff') {
       return { hasConflict: true, errorMessage: '該餐點狀態已被廚房主畫面更新，已自動為您同步最新狀態！' };
     }
   }

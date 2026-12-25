@@ -1,22 +1,40 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ShieldCheck, ArrowLeft, KeyRound, AlertCircle, Clock } from 'lucide-react';
+import { isValidStaffRole, type StaffRole } from '@sabay/shared';
 import { sessionAuth } from '../lib/sessionAuth';
 import { authenticateFirebaseCustomToken } from '../lib/firebase';
 
 import { useSecureCooldown } from '../hooks/useSecureCooldown';
 
 interface StaffLoginGateProps {
-  onLoginSuccess: () => void;
+  onLoginSuccess: (role?: StaffRole) => void;
   onCancel: () => void;
+  defaultRole?: StaffRole;
 }
+
+const ROLE_OPTIONS: Array<{ value: StaffRole; label: string; emoji: string }> = [
+  { value: 'admin', label: '店長管理', emoji: '👑' },
+  { value: 'cashier', label: '櫃檯收銀', emoji: '🛎️' },
+  { value: 'kitchen', label: '後廚 KDS', emoji: '🍳' },
+  { value: 'staff', label: '外場店員', emoji: '👤' },
+];
 
 // 🛡️ 迴圈熔斷器：監控 10 秒內之重複驗證失效次數
 const RECENT_EXPIRY_WINDOW_MS = 10 * 1000;
 const MAX_EXPIRY_EVENTS_THRESHOLD = 3;
 let authExpiryTimestamps: number[] = [];
 
-export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({ onLoginSuccess, onCancel }) => {
+export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({ onLoginSuccess, onCancel, defaultRole }) => {
   const [pin, setPin] = useState('');
+  const [selectedRole, setSelectedRole] = useState<StaffRole>(() => {
+    if (defaultRole && isValidStaffRole(defaultRole)) return defaultRole;
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.toLowerCase();
+      if (path.startsWith('/kitchen')) return 'kitchen';
+      if (path.startsWith('/cashier')) return 'cashier';
+    }
+    return 'admin';
+  });
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -82,15 +100,21 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({ onLoginSuccess, 
       const res = await fetch('/api/staff/pin/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin }),
+        body: JSON.stringify({
+          pin,
+          role: selectedRole,
+          deviceId: sessionAuth.getDeviceId(),
+          tabId: sessionAuth.getTabId(),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.access_token) {
-        sessionAuth.setToken(data.access_token);
+        const resolvedRole: StaffRole = isValidStaffRole(data?.role) ? data.role : selectedRole;
+        sessionAuth.setToken(data.access_token, resolvedRole);
         if (data?.firebase_custom_token) {
           await authenticateFirebaseCustomToken(data.firebase_custom_token);
         }
-        onLoginSuccess();
+        onLoginSuccess(resolvedRole);
       } else {
         if (res.status === 429 && (data?.locked || data?.remainingMinutes)) {
           const lockSeconds = Math.max(10, (Number(data.remainingMinutes) || 1) * 60);
@@ -147,6 +171,32 @@ export const StaffLoginGate: React.FC<StaffLoginGateProps> = ({ onLoginSuccess, 
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-3">
+        {/* 多角色選擇器（若輸入角色專屬 PIN，後端將以該 PIN 對應角色為準） */}
+        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="選擇登入角色">
+          {ROLE_OPTIONS.map((opt) => {
+            const active = selectedRole === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                id={`role-select-${opt.value}`}
+                aria-checked={active}
+                role="radio"
+                disabled={loading || isVerifying || cooldownSeconds > 0}
+                onClick={() => setSelectedRole(opt.value)}
+                className={`py-1.5 px-1 rounded-xl text-[11px] font-bold transition cursor-pointer border ${
+                  active
+                    ? 'bg-[#E5B453]/20 border-[#E5B453] text-[#E5B453]'
+                    : 'bg-white/5 border-white/10 text-white/55 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <span className="block text-sm leading-none mb-0.5">{opt.emoji}</span>
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Dots representing passcode */}
         <div className="flex justify-center space-x-3.5 py-1.5" role="status" aria-label={`已輸入 ${pin.length} 位密碼`}>
           {[0, 1, 2, 3, 4, 5].map(i => (

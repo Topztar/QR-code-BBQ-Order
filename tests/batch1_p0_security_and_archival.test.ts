@@ -23,6 +23,13 @@ describe('Batch 1 P0 Security & Data Integrity Regressions', () => {
   describe('P0-1: Staff auth returns 401 on expired/invalid tokens and offlineQueue pauses safely', () => {
     const makeMockAuthDb = (sessions: Array<{ token: string; expiresAt: number }>) => ({
       collection: (colName: string) => {
+        if (colName === 'staff_sessions') {
+          return {
+            doc: (_hash: string) => ({
+              get: async () => ({ exists: false, data: () => undefined }),
+            }),
+          };
+        }
         expect(colName).toBe('secrets');
         return {
           doc: (id: string) => {

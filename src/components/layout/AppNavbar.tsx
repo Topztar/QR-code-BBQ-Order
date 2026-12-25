@@ -1,4 +1,5 @@
 import React from 'react';
+import { canStaffRoleAccessTab, type StaffRole } from '@sabay/shared';
 import { Language } from '../../types';
 import { TRANSLATIONS } from '../../data';
 import { LanguageSelector } from '../LanguageSelector';
@@ -32,6 +33,7 @@ export interface AppNavbarProps {
   adminSubTab: AdminSubTab | undefined;
   isAtStaffPath: boolean;
   isStaff: boolean;
+  staffRole?: StaffRole;
   lang: Language;
   onLanguageChange: (lang: Language) => void;
   onStaffTabSwitch: (
@@ -45,11 +47,19 @@ export interface AppNavbarProps {
   setShowContactDetails: (val: boolean) => void;
 }
 
+const ROLE_BADGE_LABELS: Record<StaffRole, string> = {
+  admin: '👑 店長',
+  cashier: '🛎️ 收銀',
+  kitchen: '🍳 後廚',
+  staff: '👤 店員',
+};
+
 export const AppNavbar: React.FC<AppNavbarProps> = ({
   activeTab,
   adminSubTab,
   isAtStaffPath,
   isStaff,
+  staffRole = 'admin',
   lang,
   onLanguageChange,
   onStaffTabSwitch,
@@ -91,44 +101,56 @@ export const AppNavbar: React.FC<AppNavbarProps> = ({
             <div className="hidden lg:flex items-center space-x-2">
               {isStaff ? (
                 <div className="flex bg-white/5 p-1 rounded-2xl border border-white/10 space-x-1 overflow-x-hidden shrink-0" id="desktop-tab-selector">
-                  <button
-                    id="tab-btn-cashier-main"
-                    onClick={() => onStaffTabSwitch('/cashier', 'cashier', 'cashier')}
-                    className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                      activeTab === 'cashier'
-                        ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
-                        : 'text-white/50 hover:text-white hover:bg-white/5'
-                    }`}
+                  <span
+                    id="staff-role-badge"
+                    className="flex items-center px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-[#E5B453]/15 text-[#E5B453] border border-[#E5B453]/30 whitespace-nowrap"
                   >
-                    <Coins size={14} />
-                    <span className="whitespace-nowrap">🛎️ 櫃檯收銀台 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+1</kbd></span>
-                  </button>
+                    {ROLE_BADGE_LABELS[staffRole] || '👑 店長'}
+                  </span>
+                  {canStaffRoleAccessTab(staffRole, 'cashier') && (
+                    <button
+                      id="tab-btn-cashier-main"
+                      onClick={() => onStaffTabSwitch('/cashier', 'cashier', 'cashier')}
+                      className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                        activeTab === 'cashier'
+                          ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
+                          : 'text-white/50 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <Coins size={14} />
+                      <span className="whitespace-nowrap">🛎️ 櫃檯收銀台 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+1</kbd></span>
+                    </button>
+                  )}
 
-                  <button
-                    id="tab-btn-kitchen"
-                    onClick={() => onStaffTabSwitch('/kitchen', 'kitchen')}
-                    className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                      activeTab === 'kitchen'
-                        ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
-                        : 'text-white/50 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    <ChefHat size={14} />
-                    <span className="whitespace-nowrap">🍳 廚房監控 (KDS) <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+2</kbd></span>
-                  </button>
+                  {canStaffRoleAccessTab(staffRole, 'kitchen') && (
+                    <button
+                      id="tab-btn-kitchen"
+                      onClick={() => onStaffTabSwitch('/kitchen', 'kitchen')}
+                      className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                        activeTab === 'kitchen'
+                          ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
+                          : 'text-white/50 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <ChefHat size={14} />
+                      <span className="whitespace-nowrap">🍳 廚房監控 (KDS) <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+2</kbd></span>
+                    </button>
+                  )}
 
-                  <button
-                    id="tab-btn-admin"
-                    onClick={() => onStaffTabSwitch('/admin?tab=stats', 'admin', 'stats')}
-                    className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                      activeTab === 'admin'
-                        ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
-                        : 'text-white/50 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    <BarChart3 size={14} />
-                    <span className="whitespace-nowrap">📊 經營分析與上架 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+3</kbd></span>
-                  </button>
+                  {canStaffRoleAccessTab(staffRole, 'admin') && (
+                    <button
+                      id="tab-btn-admin"
+                      onClick={() => onStaffTabSwitch('/admin?tab=stats', 'admin', 'stats')}
+                      className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                        activeTab === 'admin'
+                          ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
+                          : 'text-white/50 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <BarChart3 size={14} />
+                      <span className="whitespace-nowrap">📊 經營分析與上架 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+3</kbd></span>
+                    </button>
+                  )}
 
                   <button
                     id="tab-btn-customer-from-staff"
@@ -143,31 +165,35 @@ export const AppNavbar: React.FC<AppNavbarProps> = ({
                     <span className="whitespace-nowrap">📱 顧客前台 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-white/10">Ctrl+4</kbd></span>
                   </button>
 
-                  <button
-                    id="tab-btn-eod-main"
-                    onClick={() => onStaffTabSwitch('/admin?tab=eod', 'admin', 'eod')}
-                    className={`flex items-center space-x-1 px-3.5 py-2 font-black text-xs rounded-xl cursor-pointer transition ml-1 shrink-0 whitespace-nowrap ${
-                      activeTab === 'admin' && adminSubTab === 'eod'
-                        ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
-                        : 'text-amber-500 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25'
-                    }`}
-                  >
-                    <span className="text-sm select-none">🏁</span>
-                    <span className="whitespace-nowrap">每日關帳結算 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-amber-500/30">Ctrl+5</kbd></span>
-                  </button>
+                  {canStaffRoleAccessTab(staffRole, 'admin') && (
+                    <button
+                      id="tab-btn-eod-main"
+                      onClick={() => onStaffTabSwitch('/admin?tab=eod', 'admin', 'eod')}
+                      className={`flex items-center space-x-1 px-3.5 py-2 font-black text-xs rounded-xl cursor-pointer transition ml-1 shrink-0 whitespace-nowrap ${
+                        activeTab === 'admin' && adminSubTab === 'eod'
+                          ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
+                          : 'text-amber-500 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25'
+                      }`}
+                    >
+                      <span className="text-sm select-none">🏁</span>
+                      <span className="whitespace-nowrap">每日關帳結算 <kbd className="ml-1 bg-black/30 text-[10px] px-1 py-0.5 rounded border border-amber-500/30">Ctrl+5</kbd></span>
+                    </button>
+                  )}
 
-                  <button
-                    id="tab-btn-cashier-nav-right"
-                    onClick={() => onStaffTabSwitch('/cashier', 'cashier', 'cashier')}
-                    className={`flex items-center space-x-1 px-3.5 py-2 font-black text-xs rounded-xl cursor-pointer transition ml-1 shrink-0 whitespace-nowrap ${
-                      activeTab === 'cashier'
-                        ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
-                        : 'text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/25 animate-pulse'
-                    }`}
-                  >
-                    <Coins size={13} />
-                    <span className="whitespace-nowrap">現正收銀結帳 Terminal</span>
-                  </button>
+                  {canStaffRoleAccessTab(staffRole, 'cashier') && (
+                    <button
+                      id="tab-btn-cashier-nav-right"
+                      onClick={() => onStaffTabSwitch('/cashier', 'cashier', 'cashier')}
+                      className={`flex items-center space-x-1 px-3.5 py-2 font-black text-xs rounded-xl cursor-pointer transition ml-1 shrink-0 whitespace-nowrap ${
+                        activeTab === 'cashier'
+                          ? 'bg-[#E5B453] text-[#0F0F0F] shadow-md shadow-[#E5B453]/15'
+                          : 'text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/25 animate-pulse'
+                      }`}
+                    >
+                      <Coins size={13} />
+                      <span className="whitespace-nowrap">現正收銀結帳 Terminal</span>
+                    </button>
+                  )}
 
                   <button
                     id="tab-btn-logout-staff"

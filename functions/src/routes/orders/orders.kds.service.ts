@@ -1,72 +1,58 @@
 import { Firestore } from 'firebase-admin/firestore';
-import { evaluateKdsLease, KDS_LEASE_DURATION_MS } from '@sabay/shared';
+import { KDS_LEASE_DURATION_MS } from '@sabay/shared';
 
 const LEASE_DURATION_MS = KDS_LEASE_DURATION_MS;
 
+function getPresenceDocId(deviceId: string): string {
+  const sanitized = String(deviceId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+  return `device_${sanitized || 'unknown'}`;
+}
+
+/**
+ * 多站點／多平板協作模式：每台後廚設備獨立維護自己的 kds_presence/device_<id> 租約，
+ * 允許多台後廚平板（如炭烤台、湯鍋台、出餐台）同時以 kitchen 角色在線作業，互不踢出。
+ */
 export async function claimKdsKitchenRoleTransaction(
   db: Firestore,
   deviceId: string,
-  force: boolean
+  _force: boolean
 ) {
-  const kdsSessionRef = db.collection('kds_presence').doc('kitchen');
-  return db.runTransaction(async (t) => {
-    const snap = await t.get(kdsSessionRef);
-    const data = snap.exists ? (snap.data() as any) : null;
-    const evalResult = evaluateKdsLease(data, deviceId, Date.now(), force, LEASE_DURATION_MS);
+  const docId = getPresenceDocId(deviceId);
+  const kdsSessionRef = db.collection('kds_presence').doc(docId);
+  const now = Date.now();
+  const nextSession = {
+    activeKitchenDeviceId: deviceId,
+    lastHeartbeat: new Date(now).toISOString(),
+    claimedAt: new Date(now).toISOString(),
+    leaseExpiresAt: now + LEASE_DURATION_MS,
+  };
 
-    if (!evalResult.allowed) {
-      const conflictErr: any = new Error('KITCHEN_ROLE_OCCUPIED');
-      conflictErr.statusCode = 409;
-      conflictErr.activeKitchenDeviceId = evalResult.activeKitchenDeviceId;
-      conflictErr.lastHeartbeat = evalResult.lastHeartbeat;
-      throw conflictErr;
-    }
-
-    t.set(kdsSessionRef, evalResult.nextSession, { merge: true });
-    return evalResult.nextSession;
-  });
+  await kdsSessionRef.set(nextSession, { merge: true });
+  return nextSession;
 }
 
 export async function heartbeatKdsKitchenRoleTransaction(db: Firestore, deviceId: string) {
-  const kdsSessionRef = db.collection('kds_presence').doc('kitchen');
-  return db.runTransaction(async (t) => {
-    const snap = await t.get(kdsSessionRef);
-    const data = snap.exists ? (snap.data() as any) : null;
+  const docId = getPresenceDocId(deviceId);
+  const kdsSessionRef = db.collection('kds_presence').doc(docId);
+  const now = Date.now();
+  const sessionData = {
+    activeKitchenDeviceId: deviceId,
+    lastHeartbeat: new Date(now).toISOString(),
+    leaseExpiresAt: now + LEASE_DURATION_MS,
+  };
 
-    if (!data || data.activeKitchenDeviceId !== deviceId) {
-      const preemptedErr: any = new Error('KITCHEN_ROLE_PREEMPTED');
-      preemptedErr.statusCode = 409;
-      throw preemptedErr;
-    }
-
-    const evalResult = evaluateKdsLease(data, deviceId, Date.now(), false, LEASE_DURATION_MS);
-    const sessionData = {
-      ...data,
-      lastHeartbeat: evalResult.nextSession.lastHeartbeat,
-      leaseExpiresAt: evalResult.nextSession.leaseExpiresAt,
-    };
-
-    t.update(kdsSessionRef, {
-      lastHeartbeat: evalResult.nextSession.lastHeartbeat,
-      leaseExpiresAt: evalResult.nextSession.leaseExpiresAt,
-    });
-
-    return sessionData;
-  });
+  await kdsSessionRef.set(sessionData, { merge: true });
+  return sessionData;
 }
 
 export async function releaseKdsKitchenRoleTransaction(db: Firestore, deviceId: string) {
-  const kdsSessionRef = db.collection('kds_presence').doc('kitchen');
-  await db.runTransaction(async (t) => {
-    const snap = await t.get(kdsSessionRef);
-    if (!snap.exists) return;
-    const data = snap.data() as any;
-
-    if (data && data.activeKitchenDeviceId === deviceId) {
-      t.update(kdsSessionRef, {
-        activeKitchenDeviceId: null,
-        leaseExpiresAt: null,
-      });
-    }
-  });
+  const docId = getPresenceDocId(deviceId);
+  const kdsSessionRef = db.collection('kds_presence').doc(docId);
+  await kdsSessionRef.set(
+    {
+      activeKitchenDeviceId: null,
+      leaseExpiresAt: null,
+    },
+    { merge: true }
+  );
 }

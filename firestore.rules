@@ -85,6 +85,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // 員工多設備工作階段憑證（僅限 Cloud Functions Admin SDK 讀寫）
+    match /staff_sessions/{id} {
+      allow read, write: if false;
+    }
+
     // 顧客預約（防範外部 DoS 灌票與個資窺探）
     match /reservations/{id} {
       allow read, write: if false;
