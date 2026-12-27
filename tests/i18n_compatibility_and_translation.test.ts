@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import {
   getLocalizedText,
   translateKey,
   SUPPORTED_LANGUAGES,
+  ensureDishTranslationDictionary,
 } from '../src/utils/i18n';
 import { INITIAL_TRANSLATIONS } from '../src/constants/translations';
 import { Language, MenuItem } from '../src/types';
@@ -10,6 +11,10 @@ import { orderCalculationService } from '@sabay/shared';
 
 describe('i18n Compatibility, Localization & Translation Engine Test Suite', () => {
   const allLanguages: Language[] = ['zh', 'en', 'th', 'ja', 'ko', 'vi', 'ru', 'es'];
+
+  beforeAll(async () => {
+    await ensureDishTranslationDictionary();
+  });
 
   describe('1. Supported Languages Configuration', () => {
     it('supports all 8 required locale codes', () => {

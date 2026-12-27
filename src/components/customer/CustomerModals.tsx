@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   getAvailableTakeoutPickupOptions,
   validateTakeoutPickupTime,
@@ -27,8 +27,11 @@ export const CustomerLightboxModal: React.FC<CustomerLightboxModalProps> = ({
   setActiveLightboxImg,
 }) => {
   useModalEscape(!!activeLightboxImg, () => setActiveLightboxImg(null));
+  const [failedImgUrl, setFailedImgUrl] = useState<string | null>(null);
 
   if (!activeLightboxImg) return null;
+
+  const isImageBroken = Boolean(activeLightboxImg && failedImgUrl === activeLightboxImg);
 
   return (
     <ModalErrorBoundary onClose={() => setActiveLightboxImg(null)}>
@@ -53,12 +56,20 @@ export const CustomerLightboxModal: React.FC<CustomerLightboxModalProps> = ({
 
       {/* Centered Image Container */}
       <div className="relative max-w-full max-h-[85vh] flex items-center justify-center">
-        <img
-          src={activeLightboxImg}
-          alt="Dish Auto Scaled View"
-          className="max-w-full max-h-[80vh] md:max-h-[85vh] object-contain rounded-2xl shadow-2xl border-4 border-white/10"
-          referrerPolicy="no-referrer"
-        />
+        {isImageBroken ? (
+          <div className="bg-zinc-900 border border-white/10 rounded-2xl px-10 py-14 flex flex-col items-center justify-center text-zinc-300 shadow-2xl">
+            <span className="text-5xl mb-3">🍲</span>
+            <span className="text-sm font-bold">圖片載入失敗 / Image unavailable</span>
+          </div>
+        ) : (
+          <img
+            src={activeLightboxImg}
+            alt="Dish Auto Scaled View"
+            className="max-w-full max-h-[80vh] md:max-h-[85vh] object-contain rounded-2xl shadow-2xl border-4 border-white/10"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedImgUrl(activeLightboxImg)}
+          />
+        )}
       </div>
 
       {/* Bottom Info text */}

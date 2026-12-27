@@ -1,37 +1,82 @@
-import { initializeApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-
-export const app = initializeApp(firebaseConfig);
 
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId || 'ai-studio-sabaythaibbqtabl-84418196-9d0c-459c-bced-ddc424dfba07';
 
 const isEmulatorMode = (import.meta as any).env?.VITE_USE_FIREBASE_EMULATOR === 'true';
 
-// 🤖 Firebase App Check (Bot & Abuse Protection - 必須於 Firestore 之前初始化)
+let appInstance: any = null;
+let appInitPromise: Promise<any> | null = null;
+
+export async function getFirebaseApp(): Promise<any> {
+  if (appInstance) return appInstance;
+  if (appInitPromise) return appInitPromise;
+  appInitPromise = (async () => {
+    const { initializeApp } = await import('firebase/app');
+    appInstance = initializeApp(firebaseConfig);
+    return appInstance;
+  })().catch((err) => {
+    appInitPromise = null;
+    throw err;
+  });
+  return appInitPromise;
+}
+
+// 🤖 Firebase App Check (Lazily initialized only when protected write/API requests need a token)
 let appCheckInstance: any = null;
-if (typeof window !== 'undefined') {
-  const host = location.hostname;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2' || isEmulatorMode || (import.meta as any).env?.DEV) {
-    // @ts-ignore
-    self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
-  }
-  const recaptchaSiteKey = (window as any).__FIREBASE_APPCHECK_KEY__ || (import.meta as any).env?.VITE_RECAPTCHA_SITE_KEY;
-  if (recaptchaSiteKey) {
+let appCheckInitPromise: Promise<any> | null = null;
+
+export const appCheck: any = null;
+
+export async function ensureAppCheck(): Promise<any> {
+  if (typeof window === 'undefined') return null;
+  if (appCheckInstance) return appCheckInstance;
+  if (appCheckInitPromise) return appCheckInitPromise;
+
+  appCheckInitPromise = (async () => {
+    const host = location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2' || isEmulatorMode || (import.meta as any).env?.DEV) {
+      // @ts-ignore
+      self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    }
+    const recaptchaSiteKey = (window as any).__FIREBASE_APPCHECK_KEY__ || (import.meta as any).env?.VITE_RECAPTCHA_SITE_KEY;
+    if (!recaptchaSiteKey) return null;
+
     try {
+      const [app, { initializeAppCheck, ReCaptchaV3Provider }] = await Promise.all([
+        getFirebaseApp(),
+        import('firebase/app-check'),
+      ]);
       appCheckInstance = initializeAppCheck(app, {
         provider: new ReCaptchaV3Provider(recaptchaSiteKey),
-        isTokenAutoRefreshEnabled: true
+        isTokenAutoRefreshEnabled: true,
       });
       console.log('[Firebase AppCheck] Initialized successfully with ReCaptchaV3Provider');
+      return appCheckInstance;
     } catch (err) {
       console.warn('[Firebase AppCheck] Initialization skipped or debug fallback active:', err);
+      return null;
     }
-  }
+  })().catch(() => {
+    appCheckInitPromise = null;
+    return null;
+  });
+
+  return appCheckInitPromise;
 }
-export const appCheck = appCheckInstance;
+
+export async function getAppCheckTokenSafe(timeoutMs: number = 2500): Promise<string | null> {
+  const instance = await ensureAppCheck();
+  if (!instance) return null;
+  const { getToken } = await import('firebase/app-check');
+  const tokenPromise = getToken(instance, false);
+  const timeoutPromise = new Promise<{ token: string }>((_, reject) =>
+    setTimeout(() => reject(new Error(`AppCheck getToken timeout (${timeoutMs}ms)`)), timeoutMs)
+  );
+  const res = await Promise.race([tokenPromise, timeoutPromise]);
+  return res?.token || null;
+}
 
 let firestoreInstance: Firestore | null = null;
 let firestoreModulePromise: Promise<typeof import('firebase/firestore')> | null = null;
@@ -88,17 +133,20 @@ export async function getFirestoreDb(): Promise<Firestore | null> {
   if (firestoreInitPromise) return firestoreInitPromise;
 
   firestoreInitPromise = (async () => {
-    const {
-      initializeFirestore,
-      persistentLocalCache,
-      persistentMultipleTabManager,
-      persistentSingleTabManager,
-      memoryLocalCache,
-      connectFirestoreEmulator,
-      getFirestore,
-      doc,
-      getDocFromCache,
-    } = await getFirestoreModule();
+    const [
+      app,
+      {
+        initializeFirestore,
+        persistentLocalCache,
+        persistentMultipleTabManager,
+        persistentSingleTabManager,
+        memoryLocalCache,
+        connectFirestoreEmulator,
+        getFirestore,
+        doc,
+        getDocFromCache,
+      },
+    ] = await Promise.all([getFirebaseApp(), getFirestoreModule()]);
 
     let instance: Firestore;
     try {
@@ -206,7 +254,10 @@ let authInstance: any = null;
 
 const getLazyAuth = async () => {
   if (authInstance) return authInstance;
-  const { getAuth, connectAuthEmulator } = await import('firebase/auth');
+  const [app, { getAuth, connectAuthEmulator }] = await Promise.all([
+    getFirebaseApp(),
+    import('firebase/auth'),
+  ]);
   authInstance = getAuth(app);
   if (isEmulatorMode) {
     try {
@@ -282,13 +333,21 @@ export const startFirebaseSync = async () => {
   }
 };
 
-// 🚀 Firebase Performance Monitoring (生產環境非同步動態載入，零首屏體積負擔)
-if (typeof window !== 'undefined' && (import.meta as any).env?.PROD && !isEmulatorMode) {
-  import('firebase/performance').then(({ getPerformance }) => {
-    try {
-      getPerformance(app);
-      console.log('[Firebase Performance] Initialized Core Web Vitals monitoring.');
-    } catch (_err) {}
-  }).catch(() => {});
+// 🚀 Firebase Performance Monitoring (僅限員工端視圖按需動態載入，避免顧客手機觸發 CORB 與外部遙測請求)
+let perfInitialized = false;
+export function initFirebasePerformance(): void {
+  if (perfInitialized) return;
+  if (typeof window === 'undefined' || !(import.meta as any).env?.PROD || isEmulatorMode) return;
+  perfInitialized = true;
+  Promise.all([getFirebaseApp(), import('firebase/performance')])
+    .then(([app, { getPerformance }]) => {
+      try {
+        getPerformance(app);
+        console.log('[Firebase Performance] Initialized Core Web Vitals monitoring.');
+      } catch (_err) {}
+    })
+    .catch(() => {
+      perfInitialized = false;
+    });
 }
 

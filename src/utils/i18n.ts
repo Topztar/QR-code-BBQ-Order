@@ -8,9 +8,25 @@ import {
   getCategoryPreset as getSharedCategoryPreset,
   resolveCategoryMultilingualNames as resolveSharedCategoryMultilingualNames,
 } from '@sabay/shared';
-import { TRANSLATION_DICTIONARY } from './i18n/dishTranslationDictionary';
+export const TRANSLATION_DICTIONARY: Record<string, Partial<Record<Language, string>>> = {};
 
-export { TRANSLATION_DICTIONARY } from './i18n/dishTranslationDictionary';
+let dishDictLoadPromise: Promise<void> | null = null;
+let dishDictLoaded = false;
+
+export function ensureDishTranslationDictionary(): Promise<void> {
+  if (dishDictLoaded) return Promise.resolve();
+  if (dishDictLoadPromise) return dishDictLoadPromise;
+  dishDictLoadPromise = import('./i18n/dishTranslationDictionary')
+    .then((mod) => {
+      Object.assign(TRANSLATION_DICTIONARY, mod.TRANSLATION_DICTIONARY);
+      dishDictLoaded = true;
+    })
+    .catch((err) => {
+      dishDictLoadPromise = null;
+      console.warn('[i18n] Failed to dynamically load dish translation dictionary:', err);
+    });
+  return dishDictLoadPromise;
+}
 
 export {
   CATEGORY_I18N_PRESETS,

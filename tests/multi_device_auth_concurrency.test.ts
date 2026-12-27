@@ -190,8 +190,9 @@ describe('Multi-Device Simultaneous Login, Multi-Role RBAC & Item-Level OCC', ()
 
     const pendingReq = apiFetch('/api/orders');
     // Wait for getAuthHeader() microtask so fetch() is invoked with the old token
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(typeof resolveFetch).toBe('function');
+    });
     // Before the old request resolves with 401, user completes fresh login with a new token
     sessionAuth.setToken('fresh-new-token', 'kitchen');
 

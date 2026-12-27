@@ -242,12 +242,17 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
 
       if (isFullCycle) {
         const isStaffFreshRefetch = bypassReorderLock && activeTab !== 'customer';
-        const results = await Promise.all([
-          safeFetch(isStaffFreshRefetch ? '/api/bootstrap?fresh=1' : '/api/bootstrap', null),
-          safeFetch(isStaffFreshRefetch ? '/api/store-status?fresh=1' : '/api/store-status', null),
-        ]);
-        const bootstrapData = await safeJson(results[0], null);
-        const storeStatusData = await safeJson(results[1], null);
+        const bootstrapPromise = safeFetch(
+          isStaffFreshRefetch ? '/api/bootstrap?fresh=1' : '/api/bootstrap',
+          null
+        ).then((res) => safeJson(res, null));
+        const storeStatusPromise = safeFetch(
+          isStaffFreshRefetch ? '/api/store-status?fresh=1' : '/api/store-status',
+          null
+        ).then((res) => safeJson(res, null));
+
+        // ⚡ Non-blocking render: apply bootstrap immediately without waiting for uncached store-status
+        const bootstrapData = await bootstrapPromise;
 
         setAnalytics({ totalRevenue: 0, ordersCount: 0, categorySales: [], hourlyDistribution: [], topDishes: [], stockWarnings: [] });
 
@@ -259,20 +264,11 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
           if (bootstrapData.ingredients && activeTab !== 'customer') setIngredients(bootstrapData.ingredients);
           if (bootstrapData.tables) setTables(bootstrapData.tables);
           if (bootstrapData.reservations && activeTab !== 'customer') setReservations(bootstrapData.reservations);
-
-          if (storeStatusData && storeStatusData.servicePaused !== undefined) {
-            schedule.setServicePaused(!!storeStatusData.servicePaused);
-          } else if (bootstrapData.servicePaused) {
+          if (bootstrapData.servicePaused) {
             schedule.setServicePaused(!!bootstrapData.servicePaused.servicePaused);
           }
-
           if (bootstrapData.menu && (bypassReorderLock || fetchStartTime > lastMenuReorderTimeRef.current)) {
-            let enrichedMenu = bootstrapData.menu;
-            if (storeStatusData && Array.isArray(storeStatusData.soldOutItemIds)) {
-              const soldOutSet = new Set(storeStatusData.soldOutItemIds);
-              enrichedMenu = enrichedMenu.map((m: any) => ({ ...m, available: !soldOutSet.has(m.id) }));
-            }
-            setMenuItems(enrichedMenu);
+            setMenuItems(bootstrapData.menu);
           }
           if (bootstrapData.categories && (bypassReorderLock || fetchStartTime > lastCategoryReorderTimeRef.current)) {
             setCategories(bootstrapData.categories);
@@ -283,32 +279,40 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
           applyMembersConfig(bootstrapData.membersConfig);
           if (bootstrapData.promoCombo) setPromoCombo(bootstrapData.promoCombo);
           if (bootstrapData.minSpend?.minSpend !== undefined) setMinSpend(bootstrapData.minSpend.minSpend);
-
-          if (storeStatusData) {
-            schedule.syncServerClockOffset(storeStatusData.serverNowMs ?? storeStatusData.timestamp);
-            schedule.lastStoreStatusRefreshRef.current = Date.now();
-          } else {
-            schedule.syncServerClockOffset(bootstrapData.serverNowMs ?? bootstrapData.operatingHours?.serverNowMs);
-          }
-
+          schedule.syncServerClockOffset(bootstrapData.serverNowMs ?? bootstrapData.operatingHours?.serverNowMs);
           if (bootstrapData.operatingHours) {
-            const nextSlots = Array.isArray(storeStatusData?.operatingHours)
-              ? storeStatusData.operatingHours
-              : (bootstrapData.operatingHours.slots || []);
-            const nextRestDays = Array.isArray(storeStatusData?.restDays)
-              ? storeStatusData.restDays
-              : (bootstrapData.operatingHours.restDays || []);
-            const nextPaused = storeStatusData && storeStatusData.servicePaused !== undefined
-              ? !!storeStatusData.servicePaused
-              : !!bootstrapData.servicePaused?.servicePaused;
+            const nextSlots = bootstrapData.operatingHours.slots || [];
+            const nextRestDays = bootstrapData.operatingHours.restDays || [];
+            const nextPaused = !!bootstrapData.servicePaused?.servicePaused;
             const fallbackTransition = bootstrapData.nextTransitionAtMs ?? bootstrapData.operatingHours.nextTransitionAtMs ?? null;
-            schedule.applySchedulePayload(storeStatusData, nextSlots, nextRestDays, nextPaused, fallbackTransition);
+            schedule.applySchedulePayload(null, nextSlots, nextRestDays, nextPaused, fallbackTransition);
           }
           if (bootstrapData.customerNotice?.notice !== undefined) setCustomerNotice(bootstrapData.customerNotice.notice);
-        } else if (storeStatusData) {
+          setLoading(false);
+        }
+
+        const storeStatusData = await storeStatusPromise;
+        if (storeStatusData) {
           schedule.syncServerClockOffset(storeStatusData.serverNowMs ?? storeStatusData.timestamp);
           schedule.lastStoreStatusRefreshRef.current = Date.now();
-          schedule.applySchedulePayload(storeStatusData);
+          if (storeStatusData.servicePaused !== undefined) {
+            schedule.setServicePaused(!!storeStatusData.servicePaused);
+          }
+          if (Array.isArray(storeStatusData.soldOutItemIds) && (bypassReorderLock || fetchStartTime > lastMenuReorderTimeRef.current)) {
+            const soldOutSet = new Set(storeStatusData.soldOutItemIds);
+            setMenuItems((prev) => prev.map((m) => ({ ...m, available: !soldOutSet.has(m.id) })));
+          }
+          const nextSlots = Array.isArray(storeStatusData.operatingHours)
+            ? storeStatusData.operatingHours
+            : bootstrapData?.operatingHours?.slots;
+          const nextRestDays = Array.isArray(storeStatusData.restDays)
+            ? storeStatusData.restDays
+            : bootstrapData?.operatingHours?.restDays;
+          const nextPaused = storeStatusData.servicePaused !== undefined
+            ? !!storeStatusData.servicePaused
+            : !!bootstrapData?.servicePaused?.servicePaused;
+          const fallbackTransition = bootstrapData?.nextTransitionAtMs ?? bootstrapData?.operatingHours?.nextTransitionAtMs ?? null;
+          schedule.applySchedulePayload(storeStatusData, nextSlots, nextRestDays, nextPaused, fallbackTransition);
         }
       } else {
         const syncEnabled = isFirebaseSyncEnabled();

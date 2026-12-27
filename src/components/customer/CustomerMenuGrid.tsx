@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect, startTransition } from 'react';
 import { Category, MenuItem, Language } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import { Clock, ChevronRight } from 'lucide-react';
+import { useDishImageFallback } from '../../hooks/useDishImageFallback';
 
 export interface CustomerMenuGridProps {
   categories: Category[];
@@ -20,6 +21,7 @@ interface DishCardProps {
   item: MenuItem;
   popularItemIds: string[];
   isTakeoutDisabled: boolean;
+  isPriority?: boolean;
   currentLang: Language;
   t: (key: string) => string;
   onOpenDetail: (item: MenuItem) => void;
@@ -30,12 +32,20 @@ const DishCard = React.memo<DishCardProps>(({
   item,
   popularItemIds,
   isTakeoutDisabled,
+  isPriority = false,
   currentLang,
   t,
   onOpenDetail,
   onOpenLightbox,
 }) => {
   const isPopular = popularItemIds.includes(item.id);
+  const dishImg = useDishImageFallback({
+    avifSrc: item.avifThumbnailUrl,
+    primarySrc: item.thumbnailUrl || item.image,
+    fallbackSrc: item.image,
+    logContext: `[CustomerMenuGrid Image Error] Dish ID: ${item.id}`,
+  });
+  const canOpenLightbox = Boolean(item.image && !dishImg.isFailed);
 
   return (
     <div
@@ -58,31 +68,42 @@ const DishCard = React.memo<DishCardProps>(({
       {/* Leftmost: Food image with fixed aspect ratio to eliminate layout shift */}
       <div
         onClick={(e) => {
-          if (item.image) {
+          if (canOpenLightbox && item.image) {
             e.stopPropagation();
             onOpenLightbox(item.image);
           }
         }}
         className={`w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex-shrink-0 relative bg-neutral-950 border-r border-white/5 overflow-hidden ${
-          item.image ? 'cursor-zoom-in' : ''
+          canOpenLightbox ? 'cursor-zoom-in' : ''
         }`}
       >
-        {item.image ? (
+        {!dishImg.isFailed ? (
           <picture className="w-full h-full block">
-            {item.avifThumbnailUrl && <source srcSet={item.avifThumbnailUrl} type="image/avif" />}
-            <img
-              src={item.thumbnailUrl || item.image}
-              loading="lazy"
-              decoding="async"
-              alt={getLocalizedText(item.name, currentLang) || 'dish'}
-              className="w-full h-full object-cover hover:scale-105 transition duration-500"
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                const target = e.target as HTMLImageElement;
-                console.warn(`[CustomerMenuGrid Image Error] Dish ID: ${item.id}, URL: ${target.currentSrc || target.src}`);
-                target.style.display = 'none';
-              }}
-            />
+            {dishImg.showAvifSource && <source srcSet={dishImg.avifSrc} type="image/avif" />}
+            {isPriority ? (
+              <img
+                key={dishImg.imgKey}
+                src={dishImg.currentSrc}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+                alt={getLocalizedText(item.name, currentLang) || 'dish'}
+                className="w-full h-full object-cover hover:scale-105 transition duration-500"
+                referrerPolicy="no-referrer"
+                onError={dishImg.handleError}
+              />
+            ) : (
+              <img
+                key={dishImg.imgKey}
+                src={dishImg.currentSrc}
+                loading="lazy"
+                decoding="async"
+                alt={getLocalizedText(item.name, currentLang) || 'dish'}
+                className="w-full h-full object-cover hover:scale-105 transition duration-500"
+                referrerPolicy="no-referrer"
+                onError={dishImg.handleError}
+              />
+            )}
           </picture>
         ) : (
           <div className="w-full h-full bg-zinc-900 flex flex-col items-center justify-center text-zinc-500">
@@ -351,14 +372,41 @@ const CustomerMenuGridBase: React.FC<CustomerMenuGridProps> = ({
     }).filter((section): section is { category: Category; items: MenuItem[] } => section !== null);
   }, [visibleCategories, displayedMenuItems, popularItemIds]);
 
+  const INITIAL_SECTION_BATCH = 2;
+  const [visibleSectionCount, setVisibleSectionCount] = useState<number>(INITIAL_SECTION_BATCH);
+
+  useEffect(() => {
+    if (visibleSectionCount >= categorizedSections.length) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      setVisibleSectionCount(categorizedSections.length);
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      startTransition(() => {
+        setVisibleSectionCount((prev) => Math.min(categorizedSections.length, prev + 3));
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [visibleSectionCount, categorizedSections.length]);
+
+  const sectionsToRender =
+    categorizedSections.length <= INITIAL_SECTION_BATCH
+      ? categorizedSections
+      : categorizedSections.slice(0, Math.min(visibleSectionCount, categorizedSections.length));
+
   return (
     <div className="space-y-12" id="dish-catalog-sections-container">
-      {categorizedSections.map(({ category: cat, items: sortedItemsInCat }) => (
+      {sectionsToRender.map(({ category: cat, items: sortedItemsInCat }, sectionIdx) => (
         <div
           key={cat.id}
           id={`cat-section-${cat.id}`}
           className="space-y-4 pt-10 -mt-10 scroll-mt-28 category-section"
           data-category-id={cat.id}
+          style={
+            sectionIdx > 0
+              ? { contentVisibility: 'auto', containIntrinsicSize: '0 480px' }
+              : undefined
+          }
         >
           {/* Category Section Header */}
           <div className="flex items-center space-x-3 border-b border-white/5 pb-2">
@@ -385,7 +433,7 @@ const CustomerMenuGridBase: React.FC<CustomerMenuGridProps> = ({
                 : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3'
             }
           >
-            {sortedItemsInCat.map((item) => {
+            {sortedItemsInCat.map((item, itemIdx) => {
               const isTakeoutDisabled = isTakeoutMode && item.isTakeoutAvailable === false;
               if (isSimplifiedMode) {
                 return (
@@ -408,6 +456,7 @@ const CustomerMenuGridBase: React.FC<CustomerMenuGridProps> = ({
                   item={item}
                   popularItemIds={popularItemIds}
                   isTakeoutDisabled={isTakeoutDisabled}
+                  isPriority={sectionIdx === 0 && itemIdx < 4}
                   currentLang={currentLang}
                   t={t}
                   onOpenDetail={handleOpenDetail}

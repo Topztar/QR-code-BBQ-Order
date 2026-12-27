@@ -1,6 +1,7 @@
 import React from 'react';
 import { Category, Language, MenuItem, SoldOutType } from '../../../types';
 import { getLocalizedText } from '../../../utils/i18n';
+import { DishPicture } from '../../common/DishPicture';
 
 export interface MenuItemsCatalogTableProps {
   currentLang: Language;
@@ -123,20 +124,23 @@ export const MenuItemsCatalogTable: React.FC<MenuItemsCatalogTableProps> = ({
                 <td className="p-2.5 border-r border-white/10 font-sans">
                   <div className="flex items-center space-x-2">
                     {item.image ? (
-                      <picture className="w-10 h-10 flex-shrink-0 block">
-                        {item.avifThumbnailUrl && <source srcSet={item.avifThumbnailUrl} type="image/avif" />}
-                        <img
-                          src={item.thumbnailUrl || item.image}
-                          alt={getLocalizedText(item.name, currentLang)}
-                          className="w-10 h-10 object-cover rounded-lg bg-black flex-shrink-0 border border-white/10"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            const target = e.target as HTMLImageElement;
-                            console.warn(`[ManagerMenuTab Image Error] Dish ID: ${item.id}, URL: ${target.currentSrc || target.src}`);
-                            target.style.display = 'none';
-                          }}
-                        />
-                      </picture>
+                      <DishPicture
+                        avifSrc={item.avifThumbnailUrl}
+                        primarySrc={item.thumbnailUrl || item.image}
+                        fallbackSrc={item.image}
+                        alt={getLocalizedText(item.name, currentLang)}
+                        pictureClassName="w-10 h-10 flex-shrink-0 block"
+                        className="w-10 h-10 object-cover rounded-lg bg-black flex-shrink-0 border border-white/10"
+                        logContext={`[ManagerMenuTab Image Error] Dish ID: ${item.id}`}
+                        fallback={
+                          <div
+                            className="w-10 h-10 rounded-lg bg-zinc-800 border border-white/10 flex-shrink-0 flex items-center justify-center text-base text-zinc-500"
+                            title="無圖片 No Image"
+                          >
+                            🥣
+                          </div>
+                        }
+                      />
                     ) : (
                       <div
                         className="w-10 h-10 rounded-lg bg-zinc-800 border border-white/10 flex-shrink-0 flex items-center justify-center text-base text-zinc-500"

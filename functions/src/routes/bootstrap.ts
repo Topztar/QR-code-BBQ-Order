@@ -249,16 +249,50 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
           : Promise.resolve({ docs: [] })
       ]);
 
-      // 🧹 顧客端 payload 過濾畸形/內嵌 base64 圖片，避免 bootstrap 膨脹 (員工端保留原值以免編輯時覆寫)
+      // 🧹 公開顧客端嚴格白名單投影：
+      // 1) 過濾 showOnCustomerPage: false 隱藏分類與品項（含內部負數折扣結帳項）
+      // 2) 剝離 recipe / trackInventory / inventoryCount / soldOutAt / soldOutDate / stockStatus
+      // 3) 畸形或內嵌 base64 圖片過濾（員工端保留原值以免編輯時覆寫）
+      const hiddenCategoryIds = new Set(
+        processedCategories
+          .filter((cat: any) => cat.showOnCustomerPage === false)
+          .map((cat: any) => cat.id)
+      );
+      const responseCategories = isStaffRequest
+        ? processedCategories
+        : processedCategories.filter((cat: any) => cat.showOnCustomerPage !== false);
+
       const processedItems = isStaffRequest
         ? rawProcessedItems
-        : rawProcessedItems.map((item: any) => ({
-            ...item,
-            image: sanitizePublicImageUrl(item.image),
-            thumbnailUrl: sanitizePublicImageUrl(item.thumbnailUrl),
-            avifUrl: sanitizePublicImageUrl(item.avifUrl),
-            avifThumbnailUrl: sanitizePublicImageUrl(item.avifThumbnailUrl),
-          }));
+        : rawProcessedItems
+            .filter(
+              (item: any) =>
+                item.showOnCustomerPage !== false && !hiddenCategoryIds.has(item.category)
+            )
+            .map((item: any) => ({
+              id: item.id,
+              category: item.category,
+              name: item.name,
+              price: item.price,
+              image: sanitizePublicImageUrl(item.image),
+              thumbnailUrl: sanitizePublicImageUrl(item.thumbnailUrl),
+              avifUrl: sanitizePublicImageUrl(item.avifUrl),
+              avifThumbnailUrl: sanitizePublicImageUrl(item.avifThumbnailUrl),
+              description: item.description,
+              available: item.available,
+              soldOutType: item.soldOutType,
+              isSetMeal: item.isSetMeal,
+              requiredSaucesOption: item.requiredSaucesOption,
+              hasNoodlesOption: item.hasNoodlesOption,
+              hasCoconutsMilkOption: item.hasCoconutsMilkOption,
+              containsBeef: item.containsBeef,
+              containsPork: item.containsPork,
+              containsSeafood: item.containsSeafood,
+              isNotSpicy: item.isNotSpicy,
+              customAddOns: item.customAddOns,
+              orderIndex: item.orderIndex,
+              isTakeoutAvailable: item.isTakeoutAvailable,
+            }));
 
       const tables = rawTablesList.map((rawTb: any) => {
         const tb = { ...rawTb };
@@ -272,17 +306,26 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
             tb.cleaningStartedAt = null;
           }
         }
-        if (!isStaffRequest && tb.preservedFor) {
-          tb.preservedFor = maskPreservedForPublic(tb.preservedFor);
+        if (!isStaffRequest) {
+          const maskedPreservedFor = tb.preservedFor
+            ? maskPreservedForPublic(tb.preservedFor)
+            : undefined;
+          return {
+            id: tb.id,
+            status: tb.status,
+            maxCapacity: tb.maxCapacity,
+            ...(maskedPreservedFor ? { preservedFor: maskedPreservedFor } : {}),
+          };
         }
         return tb;
       });
 
       const schedule = evaluateStoreScheduleFromData(sysData, nowMs);
+      const rawRewards = sysData.liveMemberRewards || [];
 
       const responsePayload = {
         menu: processedItems,
-        categories: processedCategories,
+        categories: responseCategories,
         tables,
         operatingHours: {
           slots: sysData.liveOperatingHours || [],
@@ -302,12 +345,18 @@ export function registerBootstrapRoutes(app: express.Application, ctx: RouteCont
           vipDiscountRate: sysData.liveMemberVipDiscountRate ?? 0.9,
           enablePointsDiscount: sysData.liveMemberEnablePointsDiscount ?? true,
           pointsRedeemRate: sysData.liveMemberPointsRedeemRate ?? 1,
-          rewards: sysData.liveMemberRewards || []
+          rewards: isStaffRequest
+            ? rawRewards
+            : rawRewards.filter((r: any) => r && r.enabled !== false),
         },
         servicePaused: { servicePaused: sysData.liveServicePaused || false },
-        ...(isStaffRequest ? { printerConfig: { ip: sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP } } : {}),
-        ingredients: ingredientsSnap.docs.map(doc => doc.data()),
-        reservations: reservationsSnap.docs.map(doc => doc.data()),
+        ...(isStaffRequest
+          ? {
+              printerConfig: { ip: sysData.livePrinterIp || PRINTER_CONSTANTS.DEFAULT_IP },
+              ingredients: ingredientsSnap.docs.map(doc => doc.data()),
+              reservations: reservationsSnap.docs.map(doc => doc.data()),
+            }
+          : {}),
         version: sysData.liveSystemVersion || sysData.version || '1.0.1',
         isFirebaseSyncEnabled: true
       };

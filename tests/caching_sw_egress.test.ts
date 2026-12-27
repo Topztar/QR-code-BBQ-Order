@@ -26,8 +26,10 @@ describe('Static Asset Caching & Service Worker Egress Configuration Audit', () 
     const viteConfigPath = path.resolve(__dirname, '../vite.config.ts');
     const content = fs.readFileSync(viteConfigPath, 'utf-8');
 
-    // Verify regex matching png, jpg, jpeg, svg, gif, webp, avif
-    expect(content).toMatch(/urlPattern:\s*\/\\\.\(\?:png\|jpg\|jpeg\|svg\|gif\|webp\|avif\)\$\//);
+    // Verify regex matching Storage dish URLs (?alt=media) and png, jpg, jpeg, svg, gif, webp, avif with optional query params
+    expect(content).toContain('firebasestorage\\.googleapis\\.com');
+    expect(content).toMatch(/urlPattern:.*png\|jpg\|jpeg\|svg\|gif\|webp\|avif/);
+    expect(content).toMatch(/urlPattern:.*\(\?:\\\?\.\*\)\?\$/);
 
     // Verify handler is CacheFirst
     expect(content).toContain("handler: 'CacheFirst'");

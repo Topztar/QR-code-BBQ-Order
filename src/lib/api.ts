@@ -1,5 +1,3 @@
-import { getToken } from 'firebase/app-check';
-import { appCheck } from './firebase';
 import { safeStorage, safeSessionStorage, clearStaffSessionTokens } from './safeStorage';
 
 let _cachedAppCheckToken: string | null = null;
@@ -16,22 +14,25 @@ export const getAuthHeader = async (opts: { skipAuth?: boolean; skipAppCheck?: b
     if (token) headers['Authorization'] = `Bearer ${token}`;
   }
 
-  if (appCheck && !opts.skipAppCheck) {
+  const hasAppCheckKey =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).__FIREBASE_APPCHECK_KEY__ || (import.meta as any).env?.VITE_RECAPTCHA_SITE_KEY);
+
+  if (!opts.skipAppCheck && hasAppCheckKey) {
     try {
       const now = Date.now();
       // If we have a valid unexpired token, reuse it directly
       if (_cachedAppCheckToken && now <= _appCheckTokenExpiry) {
         headers['X-Firebase-AppCheck'] = _cachedAppCheckToken;
       } else if (now > _appCheckTokenExpiry) {
-        // Enforce 2.5s hard timeout for App Check to prevent iOS WebKit background suspension hangs
-        const tokenPromise = getToken(appCheck, false);
-        const timeoutPromise = new Promise<{ token: string }>((_, reject) =>
-          setTimeout(() => reject(new Error('AppCheck getToken timeout (2500ms)')), 2500)
-        );
-        const appCheckTokenResponse = await Promise.race([tokenPromise, timeoutPromise]);
-        _cachedAppCheckToken = appCheckTokenResponse.token;
-        _appCheckTokenExpiry = now + 55 * 60 * 1000;
-        headers['X-Firebase-AppCheck'] = _cachedAppCheckToken;
+        // Lazily load Firebase App Check only when a protected/write API request actually runs
+        const { getAppCheckTokenSafe } = await import('./firebase');
+        const token = await getAppCheckTokenSafe(2500);
+        if (token) {
+          _cachedAppCheckToken = token;
+          _appCheckTokenExpiry = now + 55 * 60 * 1000;
+          headers['X-Firebase-AppCheck'] = token;
+        }
       }
     } catch (err) {
       console.warn('App Check Token 獲取超時或失敗 (暫緩重試 60 秒，軟性放行):', err);

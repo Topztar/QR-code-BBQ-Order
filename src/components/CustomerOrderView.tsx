@@ -188,13 +188,15 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   });
   const [showBackToTop, setShowBackToTop] = useState(false);
 
+  const shouldEvalLocalSchedule = isRestDayProp === undefined || isReservableOnlyNowProp === undefined;
   const scheduleEvaluation = useMemo(() => {
+    if (!shouldEvalLocalSchedule) return null;
     return evaluateStoreSchedule({ operatingHours, restDays, servicePaused });
-  }, [operatingHours, restDays, servicePaused, isOpen]);
+  }, [shouldEvalLocalSchedule, operatingHours, restDays, servicePaused]);
 
-  const isTaiwanRestDay = isRestDayProp !== undefined ? isRestDayProp : scheduleEvaluation.isRestDay;
+  const isTaiwanRestDay = isRestDayProp !== undefined ? isRestDayProp : (scheduleEvaluation?.isRestDay ?? false);
   const isCurrentSlotReservableOnly =
-    isReservableOnlyNowProp !== undefined ? isReservableOnlyNowProp : scheduleEvaluation.isReservableOnlyNow;
+    isReservableOnlyNowProp !== undefined ? isReservableOnlyNowProp : (scheduleEvaluation?.isReservableOnlyNow ?? false);
   const isHasReservation = Boolean(validUrlReservationParams?.reservationNo);
 
   const isStoreCurrentlyOpen = useMemo(() => {
@@ -495,57 +497,65 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
       }`}
       id="customer-order-panel"
     >
-      {/* Modals with internal ModalErrorBoundary (Suspense kept for lazy chunks) */}
-      <Suspense fallback={null}>
-        <CustomerStaffPinModal
-          showPasscodeModal={showPasscodeModal}
-          setShowPasscodeModal={setShowPasscodeModal}
-          pincodeInput={pincodeInput}
-          setPincodeInput={setPincodeInput}
-          pincodeError={pincodeError}
-          setPincodeError={setPincodeError}
-          setIsMerchantMode={setIsMerchantMode}
-        />
-      </Suspense>
+      {/* Modals with internal ModalErrorBoundary (True conditional lazy mounting) */}
+      {showPasscodeModal && (
+        <Suspense fallback={null}>
+          <CustomerStaffPinModal
+            showPasscodeModal={showPasscodeModal}
+            setShowPasscodeModal={setShowPasscodeModal}
+            pincodeInput={pincodeInput}
+            setPincodeInput={setPincodeInput}
+            pincodeError={pincodeError}
+            setPincodeError={setPincodeError}
+            setIsMerchantMode={setIsMerchantMode}
+          />
+        </Suspense>
+      )}
 
-      <Suspense fallback={null}>
-        <CustomerLightboxModal
-          activeLightboxImg={activeLightboxImg}
-          setActiveLightboxImg={setActiveLightboxImg}
-        />
-      </Suspense>
+      {Boolean(activeLightboxImg) && (
+        <Suspense fallback={null}>
+          <CustomerLightboxModal
+            activeLightboxImg={activeLightboxImg}
+            setActiveLightboxImg={setActiveLightboxImg}
+          />
+        </Suspense>
+      )}
 
-      <Suspense fallback={null}>
-        <CustomerTakeoutModal
-          showTakeoutFormModal={showTakeoutFormModal}
-          setShowTakeoutFormModal={setShowTakeoutFormModal}
-          takeoutCustomerName={takeoutCustomerName}
-          setTakeoutCustomerName={setTakeoutCustomerName}
-          takeoutPhone={takeoutPhone}
-          setTakeoutPhone={setTakeoutPhone}
-          takeoutPickupDate={takeoutPickupDate}
-          setTakeoutPickupDate={setTakeoutPickupDate}
-          takeoutPickupTime={takeoutPickupTime}
-          setTakeoutPickupTime={setTakeoutPickupTime}
-          takeoutTimeError={takeoutTimeError}
-          setTakeoutTimeError={setTakeoutTimeError}
-          operatingHours={operatingHours}
-          restDays={restDays}
-          servicePaused={servicePaused}
-          isCheckoutSubmitting={isCheckoutSubmitting}
-          handleCheckout={handleCheckout}
-          setIsCartOpen={setIsCartOpen}
-        />
-      </Suspense>
+      {showTakeoutFormModal && (
+        <Suspense fallback={null}>
+          <CustomerTakeoutModal
+            showTakeoutFormModal={showTakeoutFormModal}
+            setShowTakeoutFormModal={setShowTakeoutFormModal}
+            takeoutCustomerName={takeoutCustomerName}
+            setTakeoutCustomerName={setTakeoutCustomerName}
+            takeoutPhone={takeoutPhone}
+            setTakeoutPhone={setTakeoutPhone}
+            takeoutPickupDate={takeoutPickupDate}
+            setTakeoutPickupDate={setTakeoutPickupDate}
+            takeoutPickupTime={takeoutPickupTime}
+            setTakeoutPickupTime={setTakeoutPickupTime}
+            takeoutTimeError={takeoutTimeError}
+            setTakeoutTimeError={setTakeoutTimeError}
+            operatingHours={operatingHours}
+            restDays={restDays}
+            servicePaused={servicePaused}
+            isCheckoutSubmitting={isCheckoutSubmitting}
+            handleCheckout={handleCheckout}
+            setIsCartOpen={setIsCartOpen}
+          />
+        </Suspense>
+      )}
 
-      <Suspense fallback={null}>
-        <CustomerReservationModal
-          {...reservationForm}
-          autoOpenReservationModal={autoOpenReservationModal}
-          restDays={restDays}
-          tables={tables}
-        />
-      </Suspense>
+      {(reservationForm.showReservationModal || autoOpenReservationModal) && (
+        <Suspense fallback={null}>
+          <CustomerReservationModal
+            {...reservationForm}
+            autoOpenReservationModal={autoOpenReservationModal}
+            restDays={restDays}
+            tables={tables}
+          />
+        </Suspense>
+      )}
 
       {/* Customer Header and Banners */}
       <CustomerHeader
@@ -682,88 +692,94 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
       />
 
       {/* Customizer Modal (internal ModalErrorBoundary) */}
-      <Suspense fallback={null}>
-        <CustomerCustomizerModal
-          selectedDetailItem={selectedDetailItem}
-          setSelectedDetailItem={setSelectedDetailItem}
-          currentLang={currentLang}
-          isSimplifiedMode={isSimplifiedMode}
-          isStoreCurrentlyOpen={effectiveIsStoreCurrentlyOpen}
-          isMerchantMode={isMerchantMode}
-          qty={qty}
-          setQty={setQty}
-          noodleType={noodleType}
-          setNoodleType={setNoodleType}
-          soupBase={soupBase}
-          setSoupBase={setSoupBase}
-          selectedAddOns={selectedAddOns}
-          setSelectedAddOns={setSelectedAddOns}
-          inventoryWarnings={inventoryWarnings}
-          ingredients={ingredients}
-          onToggleMenuItemAvailability={onToggleMenuItemAvailability}
-          onAdjustIngredientStock={onAdjustIngredientStock}
-          handleAddToCart={handleCustomizerAddToCart}
-          setActiveLightboxImg={setActiveLightboxImg}
-        />
-      </Suspense>
+      {Boolean(selectedDetailItem) && (
+        <Suspense fallback={null}>
+          <CustomerCustomizerModal
+            selectedDetailItem={selectedDetailItem}
+            setSelectedDetailItem={setSelectedDetailItem}
+            currentLang={currentLang}
+            isSimplifiedMode={isSimplifiedMode}
+            isStoreCurrentlyOpen={effectiveIsStoreCurrentlyOpen}
+            isMerchantMode={isMerchantMode}
+            qty={qty}
+            setQty={setQty}
+            noodleType={noodleType}
+            setNoodleType={setNoodleType}
+            soupBase={soupBase}
+            setSoupBase={setSoupBase}
+            selectedAddOns={selectedAddOns}
+            setSelectedAddOns={setSelectedAddOns}
+            inventoryWarnings={isMerchantMode ? inventoryWarnings : []}
+            ingredients={isMerchantMode ? ingredients : []}
+            onToggleMenuItemAvailability={onToggleMenuItemAvailability}
+            onAdjustIngredientStock={onAdjustIngredientStock}
+            handleAddToCart={handleCustomizerAddToCart}
+            setActiveLightboxImg={setActiveLightboxImg}
+          />
+        </Suspense>
+      )}
 
       {/* Cart Drawer */}
-      <ModalErrorBoundary onClose={() => setIsCartOpen(false)}>
-        <Suspense fallback={null}>
-          <CustomerCartDrawer
-            isCartOpen={isCartOpen}
-            setIsCartOpen={setIsCartOpen}
-            cart={cart}
-            menuItems={displayedMenuItems}
-            currentLang={currentLang}
-            isSimplifiedMode={isSimplifiedMode}
-            paymentMethod={paymentMethod}
-            setPaymentMethod={setPaymentMethod}
-            handleUpdateCartQty={handleUpdateCartQty}
-            handleRemoveFromCart={handleRemoveFromCart}
-            cartSubtotal={cartSubtotal}
-            promoCombo={promoCombo}
-            promoComboDiscount={promoComboDiscount}
-            activeCombosAndDiscounts={activeCombosAndDiscounts}
-            expressFee={expressFee}
-            userBalance={userBalance}
-            cartTotal={cartTotal}
-            servicePaused={servicePaused}
-            urlReservationParams={validUrlReservationParams}
-            isCheckoutSubmitting={isCheckoutSubmitting}
-            handleCheckout={handleCheckout}
-            selectedTable={selectedTable}
-            t={t}
-          />
-        </Suspense>
-      </ModalErrorBoundary>
+      {isCartOpen && (
+        <ModalErrorBoundary onClose={() => setIsCartOpen(false)}>
+          <Suspense fallback={null}>
+            <CustomerCartDrawer
+              isCartOpen={isCartOpen}
+              setIsCartOpen={setIsCartOpen}
+              cart={cart}
+              menuItems={displayedMenuItems}
+              currentLang={currentLang}
+              isSimplifiedMode={isSimplifiedMode}
+              paymentMethod={paymentMethod}
+              setPaymentMethod={setPaymentMethod}
+              handleUpdateCartQty={handleUpdateCartQty}
+              handleRemoveFromCart={handleRemoveFromCart}
+              cartSubtotal={cartSubtotal}
+              promoCombo={promoCombo}
+              promoComboDiscount={promoComboDiscount}
+              activeCombosAndDiscounts={activeCombosAndDiscounts}
+              expressFee={expressFee}
+              userBalance={userBalance}
+              cartTotal={cartTotal}
+              servicePaused={servicePaused}
+              urlReservationParams={validUrlReservationParams}
+              isCheckoutSubmitting={isCheckoutSubmitting}
+              handleCheckout={handleCheckout}
+              selectedTable={selectedTable}
+              t={t}
+            />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
 
       {/* Order Tracker and History */}
-      <ModalErrorBoundary onClose={() => {}} isInline={true}>
-        <Suspense fallback={null}>
-          <CustomerOrderTracker
-            isOrderHistoryVisible={isOrderHistoryVisible}
-            activeSegmentTab={activeSegmentTab}
-            setActiveSegmentTab={setActiveSegmentTab}
-            clientActiveOrders={clientActiveOrders}
-            currentLang={currentLang}
-            isSimplifiedMode={isSimplifiedMode}
-            categories={categories}
-            displayedMenuItems={displayedMenuItems}
-            popularItemIds={popularItemIds}
-            isStoreCurrentlyOpen={effectiveIsStoreCurrentlyOpen}
-            ratingStates={ratingStates}
-            setRatingStates={setRatingStates}
-            ratingSubmitting={ratingSubmitting}
-            setRatingSubmitting={setRatingSubmitting}
-            showToast={showToast}
-            handleReorderOrder={handleReorderOrder}
-            setSelectedDetailItem={setSelectedDetailItem}
-            handleQuickAddToCart={handleQuickAddToCart}
-            t={t}
-          />
-        </Suspense>
-      </ModalErrorBoundary>
+      {(isOrderHistoryVisible || displayedMenuItems.length > 0) && (
+        <ModalErrorBoundary onClose={() => {}} isInline={true}>
+          <Suspense fallback={null}>
+            <CustomerOrderTracker
+              isOrderHistoryVisible={isOrderHistoryVisible}
+              activeSegmentTab={activeSegmentTab}
+              setActiveSegmentTab={setActiveSegmentTab}
+              clientActiveOrders={clientActiveOrders}
+              currentLang={currentLang}
+              isSimplifiedMode={isSimplifiedMode}
+              categories={categories}
+              displayedMenuItems={displayedMenuItems}
+              popularItemIds={popularItemIds}
+              isStoreCurrentlyOpen={effectiveIsStoreCurrentlyOpen}
+              ratingStates={ratingStates}
+              setRatingStates={setRatingStates}
+              ratingSubmitting={ratingSubmitting}
+              setRatingSubmitting={setRatingSubmitting}
+              showToast={showToast}
+              handleReorderOrder={handleReorderOrder}
+              setSelectedDetailItem={setSelectedDetailItem}
+              handleQuickAddToCart={handleQuickAddToCart}
+              t={t}
+            />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
     </div>
   );
 };

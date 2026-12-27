@@ -3,7 +3,7 @@ import { Order, OrderItem, MenuItem } from '../types';
 import { apiFetch } from '../lib/api';
 import { addRequestToQueue } from '../lib/offlineQueue';
 import { safeStorage } from '../lib/safeStorage';
-import { broadcastOrderEvent } from './useLiveOrders';
+import { broadcastOrderEvent } from './orders/orderBroadcast';
 import { orderCalculationService } from '@sabay/shared';
 
 export interface OrderDataPayload {

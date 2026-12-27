@@ -88,19 +88,69 @@ export function registerSettingsRoutes(app: express.Express, ctx: SettingsRouteC
       },
       nowMs
     );
+    const rawCategories = ctx.getLiveCategories();
+    const hiddenCategoryIds = new Set(
+      rawCategories
+        .filter((c: any) => c.showOnCustomerPage === false)
+        .map((c: any) => c.id)
+    );
+    const categoriesForCaller = isStaffRequest
+      ? rawCategories
+      : rawCategories.filter((c: any) => c.showOnCustomerPage !== false);
+
+    const rawMenu = ctx.getLiveMenu().map(toPublicMenuItem);
+    const menuForCaller = isStaffRequest
+      ? rawMenu
+      : rawMenu
+          .filter(
+            (item: any) =>
+              item.showOnCustomerPage !== false && !hiddenCategoryIds.has(item.category)
+          )
+          .map((item: any) => ({
+            id: item.id,
+            category: item.category,
+            name: item.name,
+            price: item.price,
+            image: item.image,
+            thumbnailUrl: item.thumbnailUrl,
+            avifUrl: item.avifUrl,
+            avifThumbnailUrl: item.avifThumbnailUrl,
+            description: item.description,
+            available: item.available,
+            soldOutType: item.soldOutType,
+            isSetMeal: item.isSetMeal,
+            requiredSaucesOption: item.requiredSaucesOption,
+            hasNoodlesOption: item.hasNoodlesOption,
+            hasCoconutsMilkOption: item.hasCoconutsMilkOption,
+            containsBeef: item.containsBeef,
+            containsPork: item.containsPork,
+            containsSeafood: item.containsSeafood,
+            isNotSpicy: item.isNotSpicy,
+            customAddOns: item.customAddOns,
+            orderIndex: item.orderIndex,
+            isTakeoutAvailable: item.isTakeoutAvailable,
+          }));
+
     const memberCfg = ctx.getLiveMemberConfig();
     const rawTables = ctx.getLiveTables();
     const tablesForCaller = isStaffRequest
       ? rawTables
-      : rawTables.map((tb) => ({
-          ...tb,
-          preservedFor: maskPreservedForPublic(tb.preservedFor),
-        }));
+      : rawTables.map((tb) => {
+          const maskedPreservedFor = tb.preservedFor
+            ? maskPreservedForPublic(tb.preservedFor)
+            : undefined;
+          return {
+            id: tb.id,
+            status: tb.status,
+            maxCapacity: tb.maxCapacity,
+            ...(maskedPreservedFor ? { preservedFor: maskedPreservedFor } : {}),
+          };
+        });
 
     res.json({
       isFirebaseSyncEnabled: ctx.isFirebaseSyncEnabled ? ctx.isFirebaseSyncEnabled() : true,
-      menu: ctx.getLiveMenu().map(toPublicMenuItem),
-      categories: ctx.getLiveCategories(),
+      menu: menuForCaller,
+      categories: categoriesForCaller,
       tables: tablesForCaller,
       serverNowMs: nowMs,
       nextTransitionAtMs: schedule.nextTransitionAtMs,
@@ -124,12 +174,18 @@ export function registerSettingsRoutes(app: express.Express, ctx: SettingsRouteC
         vipDiscountRate: memberCfg.vipDiscountRate,
         enablePointsDiscount: memberCfg.enablePointsDiscount,
         pointsRedeemRate: memberCfg.pointsRedeemRate,
-        rewards: memberCfg.rewards
+        rewards: isStaffRequest
+          ? memberCfg.rewards
+          : (memberCfg.rewards || []).filter((r: any) => r && r.enabled !== false),
       },
       servicePaused: { servicePaused: ctx.getLiveServicePaused() },
-      ...(isStaffRequest ? { printerConfig: { ip: ctx.getPrinterIp() } } : {}),
-      ingredients: isStaffRequest ? ctx.getLiveIngredients() : [],
-      reservations: isStaffRequest ? ctx.getLiveReservations() : [],
+      ...(isStaffRequest
+        ? {
+            printerConfig: { ip: ctx.getPrinterIp() },
+            ingredients: ctx.getLiveIngredients(),
+            reservations: ctx.getLiveReservations(),
+          }
+        : {}),
       version: ctx.getLiveSystemVersion()
     });
   });

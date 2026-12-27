@@ -28,6 +28,7 @@ export default defineConfig(({ mode }) => {
       registerType: 'autoUpdate',
       injectRegister: false,
       includeAssets: [],
+      includeManifestIcons: false,
       manifest: {
         name: 'SABAY BBQ Order System',
         short_name: 'SABAY BBQ',
@@ -54,6 +55,14 @@ export default defineConfig(({ mode }) => {
           '**/vendor-charts*',
           '**/vendor-firebase-database*',
           '**/vendor-firebase-auth*',
+          '**/vendor-firebase-firestore*',
+          '**/vendor-firebase-core*',
+          '**/vendor-staff-virtuoso*',
+          '**/PrintConfirmModal*',
+          '**/printLogExport*',
+          '**/CustomerStaffPinModal*',
+          '**/i18n-dish-dict*',
+          '**/StaffAppShell*',
           '**/Manager*',
           '**/KitchenDisplaySystem*',
           '**/StaffPortalContainer*',
@@ -65,7 +74,7 @@ export default defineConfig(({ mode }) => {
           // 🛡️ 離線點單統一由 src/lib/offlineQueue.ts (搭配 safeStorage 與指數退避) 進行管理與 UI 狀態回饋，
           // 移除 Workbox BackgroundSync 避免雙軌佇列競爭與重試碰撞 (Race Condition)。
           {
-            urlPattern: /\.(?:png|jpg|jpeg|svg|gif|webp|avif)$/,
+            urlPattern: /(?:firebasestorage\.googleapis\.com\/v0\/b\/[^/]+\/o\/dishes|\.(?:png|jpg|jpeg|svg|gif|webp|avif)(?:\?.*)?$)/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'image-cache',
@@ -133,9 +142,17 @@ export default defineConfig(({ mode }) => {
           if (id.includes('node_modules/recharts') || id.includes('node_modules/d3')) {
             return 'vendor-charts';
           }
+          // 虛擬滾動套件（僅管理後台收銀與會員目錄需要）
+          if (id.includes('node_modules/react-virtuoso')) {
+            return 'vendor-staff-virtuoso';
+          }
           // Lucide 圖示庫（跨 chunk 共用）
           if (id.includes('node_modules/lucide-react')) {
             return 'vendor-icons';
+          }
+          // 186KB 菜品多語系大字典獨立切塊，僅在切換非中文語系時動態載入
+          if (id.includes('src/utils/i18n/dishTranslationDictionary')) {
+            return 'i18n-dish-dict';
           }
           // 多語系翻譯字典（獨立 chunk 避免阻塞首屏與撐爆主入口體積）
           if (id.includes('src/utils/i18n') || id.includes('src/constants/translations')) {

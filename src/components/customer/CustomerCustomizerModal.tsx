@@ -5,6 +5,7 @@ import { TRANSLATIONS } from '../../data';
 import { X, ShoppingCart, Clock, AlertTriangle, Check } from 'lucide-react';
 import { orderCalculationService } from '@sabay/shared';
 import { useModalEscape } from '../../hooks/useModalEscape';
+import { useDishImageFallback } from '../../hooks/useDishImageFallback';
 import { ModalErrorBoundary } from '../common/ModalErrorBoundary';
 
 export interface CustomerCustomizerModalProps {
@@ -97,8 +98,18 @@ export const CustomerCustomizerModal: React.FC<CustomerCustomizerModalProps> = (
   setActiveLightboxImg,
 }) => {
   useModalEscape(!!selectedDetailItem, () => setSelectedDetailItem(null));
+  const heroImg = useDishImageFallback({
+    avifSrc: selectedDetailItem?.avifUrl,
+    primarySrc: selectedDetailItem?.image,
+    fallbackSrc: selectedDetailItem?.thumbnailUrl,
+    logContext: selectedDetailItem
+      ? `[CustomerCustomizerModal Image Error] Dish ID: ${selectedDetailItem.id}`
+      : undefined,
+  });
 
   if (!selectedDetailItem) return null;
+
+  const canOpenHeroLightbox = !isSimplifiedMode && Boolean(selectedDetailItem.image) && !heroImg.isFailed;
 
   return (
     <ModalErrorBoundary onClose={() => setSelectedDetailItem(null)}>
@@ -117,26 +128,28 @@ export const CustomerCustomizerModal: React.FC<CustomerCustomizerModalProps> = (
         {/* Pic & Name Header */}
         <div
           onClick={() => {
-            if (!isSimplifiedMode && selectedDetailItem.image) {
+            if (canOpenHeroLightbox && selectedDetailItem.image) {
               setActiveLightboxImg(selectedDetailItem.image);
             }
           }}
           className={`relative w-full shrink-0 overflow-hidden text-left ${
             isSimplifiedMode
               ? 'bg-[#1a1a1a] p-5 border-b-4 border-[#FFA500]'
-              : `aspect-[16/10] sm:aspect-[16/9] bg-neutral-950 ${selectedDetailItem.image ? 'cursor-zoom-in group' : ''}`
+              : `aspect-[16/10] sm:aspect-[16/9] bg-neutral-950 ${canOpenHeroLightbox ? 'cursor-zoom-in group' : ''}`
           }`}
         >
-          {!isSimplifiedMode && selectedDetailItem.image ? (
+          {!isSimplifiedMode && !heroImg.isFailed ? (
             <>
               <picture className="w-full h-full block">
-                {selectedDetailItem.avifUrl && <source srcSet={selectedDetailItem.avifUrl} type="image/avif" />}
+                {heroImg.showAvifSource && <source srcSet={heroImg.avifSrc} type="image/avif" />}
                 <img
-                  src={selectedDetailItem.image}
+                  key={heroImg.imgKey}
+                  src={heroImg.currentSrc}
                   decoding="async"
                   alt={getLocalizedText(selectedDetailItem?.name, currentLang) || 'dish'}
                   className="w-full h-full object-cover opacity-90 group-hover:scale-102 transition duration-500"
                   referrerPolicy="no-referrer"
+                  onError={heroImg.handleError}
                 />
               </picture>
               <div className="absolute bottom-2 right-2 bg-black/60 text-white text-[10px] px-2 py-0.5 rounded backdrop-blur-sm opacity-0 group-hover:opacity-100 transition">
