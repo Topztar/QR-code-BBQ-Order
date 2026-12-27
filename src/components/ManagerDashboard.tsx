@@ -35,7 +35,8 @@ import { useManagerInventoryAndRules } from '../hooks/manager/useManagerInventor
 import { useManagerAnalyticsAndExport } from '../hooks/manager/useManagerAnalyticsAndExport';
 import { useManagerPrinterAndBridge } from '../hooks/manager/useManagerPrinterAndBridge';
 import { useManagerPopularAndMembers } from '../hooks/manager/useManagerPopularAndMembers';
-import { unlockAudio, playOrderChimeSound } from '../utils/kdsAudio';
+import { bindOneTimeAudioUnlock, playOrderChimeSound } from '../utils/kdsAudio';
+import { initPassiveAudioLeaderObserver, shouldPlayCashierChime } from '../utils/kdsAudioLeader';
 
 
 interface ManagerDashboardProps {
@@ -228,30 +229,31 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     }))
   );
 
-  // 🔔 收銀台音效：新訂單到達時發出蕃鳴聲，幫助收銀婔蒪掌握新單動態
+  // 🔔 收銀台音效：僅於收銀台子頁啟用，新訂單到達時發出提示鈴聲，幫助收銀人員掌握新單動態
   useEffect(() => {
-    // 1. 手勢解鎖 AudioContext（對抗瀏覽器 Autoplay 限制）
-    const handleGesture = () => { unlockAudio(); };
-    window.addEventListener('click', handleGesture, { once: true });
-    window.addEventListener('touchstart', handleGesture, { once: true });
-    window.addEventListener('keydown', handleGesture, { once: true });
+    if (activeSubTab !== 'cashier') return;
 
-    // 2. 監聽新訂單事件並發出蕃鳴
+    // 1. 被動偵測同機是否已有 KDS 主音訊在線（避免與廚房 KDS 或其他分頁疊音）
+    initPassiveAudioLeaderObserver();
+
+    // 2. 一次性手勢解鎖 AudioContext（對抗瀏覽器 Autoplay 限制，任一事件後同步移除全部監聽）
+    const unbindUnlock = bindOneTimeAudioUnlock();
+
+    // 3. 監聽新訂單事件並發出提示鈴聲
     const handleNewOrders = async (e: Event) => {
-      const orders = (e as CustomEvent<{ orders: Order[] }>).detail?.orders;
-      if (!orders || orders.length === 0) return;
-      // 收銀台只播鈴聲，不播報框號語音（避免干擾收銀對話）
+      const incomingOrders = (e as CustomEvent<{ orders: Order[] }>).detail?.orders;
+      if (!incomingOrders || incomingOrders.length === 0) return;
+      if (!shouldPlayCashierChime(incomingOrders.map((o) => o.id))) return;
+      // 收銀台只播鈴聲，不播報桌號語音（避免干擾收銀對話）
       try { await playOrderChimeSound(); } catch (_) {}
     };
     window.addEventListener('sabay_new_orders_detected', handleNewOrders);
 
     return () => {
-      window.removeEventListener('click', handleGesture);
-      window.removeEventListener('touchstart', handleGesture);
-      window.removeEventListener('keydown', handleGesture);
+      unbindUnlock();
       window.removeEventListener('sabay_new_orders_detected', handleNewOrders);
     };
-  }, []);
+  }, [activeSubTab]);
 
   useEffect(() => {
     setTerminalPage(1);

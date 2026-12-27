@@ -1,20 +1,22 @@
 import { useEffect, useRef, useMemo, useCallback } from 'react';
-import { Order } from '../types';
-import { announceOrderNotification, formatOrderAnnouncementText, stopSpeech, unlockAudio, isAudioLeader } from '../utils/kdsAudio';
+import { Language, Order } from '../types';
+import { announceOrderNotification, formatOrderAnnouncementText, stopSpeech, isAudioLeader } from '../utils/kdsAudio';
 
 interface UseKDSAlarmOptions {
   orders: Order[];
   intervalMs?: number; // Repetition cadence, default 8000ms
   enabled?: boolean;   // Kitchen audio toggle
+  lang?: Language;     // Active KDS language, default 'zh'
 }
 
 export const useKDSContinuousAlarm = ({
   orders,
   intervalMs = 8000,
   enabled = true,
+  lang = 'zh',
 }: UseKDSAlarmOptions) => {
   const isPlayingRef = useRef<boolean>(false);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // 1. Strict SSOT filter for unacknowledged orders
   const pendingOrders = useMemo(() => {
@@ -23,27 +25,38 @@ export const useKDSContinuousAlarm = ({
     );
   }, [orders]);
 
+  // Keep latest pending orders & language in refs so unrelated order updates never reset the 8s timer
+  const pendingOrdersRef = useRef<Order[]>(pendingOrders);
+  pendingOrdersRef.current = pendingOrders;
+
+  const langRef = useRef<Language>(lang);
+  langRef.current = lang;
+
+  const hasPendingOrders = pendingOrders.length > 0;
+
   // 2. Execution cycle: Chime -> Vocalize using existing KDS audio utilities
   const executeAlarmCycle = useCallback(async () => {
-    if (isPlayingRef.current || pendingOrders.length === 0) return;
+    const currentPending = pendingOrdersRef.current;
+    if (isPlayingRef.current || currentPending.length === 0) return;
     // Cross-Tab Leader Election: Follower tabs remain silent
     if (!isAudioLeader()) return;
 
     isPlayingRef.current = true;
     try {
-      const text = formatOrderAnnouncementText(pendingOrders, 'zh');
+      const activeLang = langRef.current || 'zh';
+      const text = formatOrderAnnouncementText(currentPending, activeLang);
       // announceOrderNotification plays Web Audio chime, then speaks text
-      await announceOrderNotification(text, true, 'zh');
+      await announceOrderNotification(text, true, activeLang);
     } catch (err) {
       console.warn('[KDS Alarm Cycle Error]', err);
     } finally {
       isPlayingRef.current = false;
     }
-  }, [pendingOrders]);
+  }, []);
 
-  // 3. Polling lifecycle management
+  // 3. Polling lifecycle management (depends only on stable booleans & intervalMs)
   useEffect(() => {
-    if (!enabled || pendingOrders.length === 0) {
+    if (!enabled || !hasPendingOrders) {
       // Termination condition: Clear intervals and abort speech immediately
       if (timerRef.current) {
         clearInterval(timerRef.current);
@@ -55,9 +68,9 @@ export const useKDSContinuousAlarm = ({
     }
 
     if (!timerRef.current) {
-      executeAlarmCycle(); // Trigger first iteration immediately
+      void executeAlarmCycle(); // Trigger first iteration immediately
       timerRef.current = setInterval(() => {
-        executeAlarmCycle();
+        void executeAlarmCycle();
       }, intervalMs);
     }
 
@@ -67,15 +80,9 @@ export const useKDSContinuousAlarm = ({
         timerRef.current = null;
       }
     };
-  }, [enabled, pendingOrders, intervalMs, executeAlarmCycle]);
-
-  // 4. Unlock audio policy on user interaction
-  const unlockAudioContext = useCallback(() => {
-    unlockAudio().catch(() => {});
-  }, []);
+  }, [enabled, hasPendingOrders, intervalMs, executeAlarmCycle]);
 
   return {
     pendingCount: pendingOrders.length,
-    unlockAudioContext,
   };
 };

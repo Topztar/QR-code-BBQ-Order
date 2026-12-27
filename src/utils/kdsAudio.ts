@@ -1,9 +1,9 @@
 /**
  * 🔊 KDS Kitchen Audio Notification & Mandarin Voice Announcement Engine
- * 
+ *
  * Provides:
  * 1. Dual Audio Notification Architecture: Web Audio Chime followed sequentially by Mandarin TTS (SpeechSynthesis).
- * 2. High-clarity audio tuned for noisy kitchen environments (1.0 Volume, 1.05 Rate, zh-TW locale).
+ * 2. High-clarity audio tuned for noisy kitchen environments (1.0 Volume, 1.02 Rate, zh-TW locale).
  * 3. Dynamic natural Traditional Chinese announcement formatter distinguishing Dine-In (桌號 X 號) and Take-out (外帶訂單，單號 Y).
  * 4. Autoplay unlock management and Chrome SpeechSynthesis garbage collection workarounds.
  */
@@ -12,13 +12,16 @@ import { Order, Language } from '../types';
 import { isAudioLeader } from './kdsAudioLeader';
 import { isTakeoutOrder } from './orderUtils';
 import { isTakeoutTable } from '@sabay/shared';
+import { safeSessionStorage } from '../lib/safeStorage';
 export { isAudioLeader } from './kdsAudioLeader';
 
 let globalAudioCtx: AudioContext | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
-// eslint-disable-next-line unused-imports/no-unused-vars -- Retains strong reference to prevent Chromium V8 GC from silencing SpeechSynthesisUtterance mid-speech
+// Retains strong reference to prevent Chromium V8 GC from silencing SpeechSynthesisUtterance mid-speech
 let activeUtterance: SpeechSynthesisUtterance | null = null;
+let activeUtteranceFinish: (() => void) | null = null;
 let utteranceHeartbeat: any = null;
+let hasPrewarmedSpeech: boolean = false;
 
 /**
  * Lazily initialize and return the global AudioContext instance
@@ -35,9 +38,23 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
- * Unlock Web Audio Context and pre-warm SpeechSynthesis on user gesture
+ * Check whether the runtime Web AudioContext is currently running (not suspended).
+ * Avoids relying on sessionStorage across F5 reloads where AudioContext resets to suspended.
+ */
+export function isAudioContextRunning(): boolean {
+  return Boolean(globalAudioCtx && globalAudioCtx.state === 'running');
+}
+
+/**
+ * Unlock Web Audio Context and pre-warm SpeechSynthesis on user gesture.
+ * Idempotent: returns immediately when AudioContext is already running and speech has been pre-warmed.
  */
 export async function unlockAudio(): Promise<boolean> {
+  const speechAvailable = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  if (isAudioContextRunning() && (hasPrewarmedSpeech || !speechAvailable)) {
+    return true;
+  }
+
   let unlocked = false;
   try {
     const ctx = getAudioContext();
@@ -50,18 +67,70 @@ export async function unlockAudio(): Promise<boolean> {
       }
     }
 
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (speechAvailable && !hasPrewarmedSpeech) {
       window.speechSynthesis.resume();
       loadVoices();
+      hasPrewarmedSpeech = true;
     }
 
     if (unlocked && typeof window !== 'undefined') {
-      sessionStorage.setItem('kds-audio-unlocked', 'true');
+      safeSessionStorage.setItem('kds-audio-unlocked', 'true');
     }
   } catch (err) {
     console.warn('[KDS Audio Unlock]', err);
   }
   return unlocked;
+}
+
+/**
+ * Bind one-time user gesture listeners (click, keydown, touchstart) to unlock audio.
+ * The first event removes all 3 listeners synchronously so duplicate unlock calls never occur.
+ */
+export function bindOneTimeAudioUnlock(onUnlocked?: () => void): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  const speechAvailable = 'speechSynthesis' in window;
+  if (isAudioContextRunning() && (hasPrewarmedSpeech || !speechAvailable)) {
+    if (onUnlocked) onUnlocked();
+    return () => {};
+  }
+
+  let disposed = false;
+
+  const removeListeners = () => {
+    window.removeEventListener('click', handleGesture);
+    window.removeEventListener('keydown', handleGesture);
+    window.removeEventListener('touchstart', handleGesture);
+  };
+
+  const attachListeners = () => {
+    window.addEventListener('click', handleGesture);
+    window.addEventListener('keydown', handleGesture);
+    window.addEventListener('touchstart', handleGesture);
+  };
+
+  const handleGesture = () => {
+    // Immediately detach all 3 listeners synchronously before awaiting unlockAudio()
+    removeListeners();
+    void unlockAudio().then((unlocked) => {
+      if (disposed) return;
+      if (unlocked) {
+        if (onUnlocked) onUnlocked();
+      } else {
+        // Retry on a subsequent valid gesture if browser still blocked autoplay
+        attachListeners();
+      }
+    });
+  };
+
+  attachListeners();
+
+  return () => {
+    disposed = true;
+    removeListeners();
+  };
 }
 
 /**
@@ -195,19 +264,19 @@ export function playOvertimeBeepSound(): Promise<void> {
         ctx.resume().catch(() => {});
       }
       const now = ctx.currentTime;
-      
+
       // Urgent loud double-beep
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'square'; // harsher sound for urgent alert
       osc.frequency.setValueAtTime(800, now);
       osc.frequency.setValueAtTime(1000, now + 0.2); // pitch jump
-      
+
       gain.gain.setValueAtTime(0, now);
       gain.gain.linearRampToValueAtTime(0.5, now + 0.05); // loud
       gain.gain.setValueAtTime(0.5, now + 0.15);
       gain.gain.linearRampToValueAtTime(0, now + 0.18);
-      
+
       gain.gain.setValueAtTime(0, now + 0.2);
       gain.gain.linearRampToValueAtTime(0.5, now + 0.25);
       gain.gain.setValueAtTime(0.5, now + 0.35);
@@ -226,31 +295,37 @@ export function playOvertimeBeepSound(): Promise<void> {
   });
 }
 
-
 /**
- * Stop any active speech synthesis and clear heartbeats
+ * Stop any active speech synthesis, clear heartbeats, and settle any hanging speakUtterance Promise
  */
 export function stopSpeech(): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    if (utteranceHeartbeat) {
-      clearInterval(utteranceHeartbeat);
-      utteranceHeartbeat = null;
+  if (utteranceHeartbeat) {
+    clearInterval(utteranceHeartbeat);
+    utteranceHeartbeat = null;
+  }
+
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      // Only cancel if there is something active to prevent deadlock on some Chrome versions
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+      // Explicitly resume to clear any paused state from heartbeat
+      window.speechSynthesis.resume();
+    } catch (err) {
+      console.warn('[Stop Speech Error]', err);
     }
-    // Only cancel if there is something active to prevent deadlock on some Chrome versions
-    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-      window.speechSynthesis.cancel();
-    }
-    
-    // Explicitly resume to clear any paused state from heartbeat
-    window.speechSynthesis.resume();
-    
-    activeUtterance = null;
-    if (typeof window !== 'undefined') {
-      (window as any).__kdsActiveUtterance = null;
-    }
-  } catch (err) {
-    console.warn('[Stop Speech Error]', err);
+  }
+
+  activeUtterance = null;
+  if (typeof window !== 'undefined') {
+    (window as any).__kdsActiveUtterance = null;
+  }
+
+  const pendingFinish = activeUtteranceFinish;
+  activeUtteranceFinish = null;
+  if (pendingFinish) {
+    pendingFinish();
   }
 }
 
@@ -321,7 +396,8 @@ function findBestVoiceForLanguage(lang: Language = 'zh'): SpeechSynthesisVoice |
 }
 
 /**
- * Read out text using Browser SpeechSynthesis in natural voice for the target language
+ * Read out text using Browser SpeechSynthesis in natural voice for the target language.
+ * Includes single-settlement protection and safety timeout fallback to prevent hung Promises.
  */
 export function speakUtterance(text: string, lang: Language = 'zh'): Promise<void> {
   return new Promise((resolve) => {
@@ -330,12 +406,53 @@ export function speakUtterance(text: string, lang: Language = 'zh'): Promise<voi
       return;
     }
 
+    let settled = false;
+    let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
+    let localHeartbeat: any = null;
+    let utterance: SpeechSynthesisUtterance | null = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+
+      if (localHeartbeat) {
+        clearInterval(localHeartbeat);
+        if (utteranceHeartbeat === localHeartbeat) {
+          utteranceHeartbeat = null;
+        }
+        localHeartbeat = null;
+      } else if (utteranceHeartbeat && activeUtterance === utterance) {
+        clearInterval(utteranceHeartbeat);
+        utteranceHeartbeat = null;
+      }
+
+      if (fallbackTimeout) {
+        clearTimeout(fallbackTimeout);
+        fallbackTimeout = null;
+      }
+
+      if (activeUtterance === utterance) {
+        activeUtterance = null;
+      }
+      if (activeUtteranceFinish === finish) {
+        activeUtteranceFinish = null;
+      }
+      if (
+        typeof window !== 'undefined' &&
+        ((window as any).__kdsActiveUtterance === utterance || activeUtterance === null)
+      ) {
+        (window as any).__kdsActiveUtterance = null;
+      }
+
+      resolve();
+    };
+
     try {
       stopSpeech();
       window.speechSynthesis.resume();
 
       const targetLocale = TTS_LOCALE_MAP[lang] || 'zh-TW';
-      const utterance = new SpeechSynthesisUtterance(text);
+      utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = targetLocale;
       utterance.volume = 1.0; // Max volume for busy kitchen
       utterance.rate = 1.02;  // Clear, crisp pace
@@ -349,6 +466,7 @@ export function speakUtterance(text: string, lang: Language = 'zh'): Promise<voi
       // Chrome garbage-collection workaround: preserve reference in module & window
       activeUtterance = utterance;
       (window as any).__kdsActiveUtterance = utterance;
+      activeUtteranceFinish = finish;
 
       // Chrome SpeechSynthesis heartbeat workaround to prevent speech freeze
       utteranceHeartbeat = setInterval(() => {
@@ -362,31 +480,34 @@ export function speakUtterance(text: string, lang: Language = 'zh'): Promise<voi
           }
         }
       }, 10000);
+      localHeartbeat = utteranceHeartbeat;
+
+      // Safety fallback timeout prevents hung TTS from deadlocking isPlayingRef forever
+      const timeoutMs = Math.min(Math.max((text?.length || 0) * 400, 8000), 20000);
+      fallbackTimeout = setTimeout(() => {
+        if (settled) return;
+        try {
+          if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            window.speechSynthesis.cancel();
+          }
+        } catch (_) {}
+        finish();
+      }, timeoutMs);
 
       utterance.onend = () => {
-        if (utteranceHeartbeat) {
-          clearInterval(utteranceHeartbeat);
-          utteranceHeartbeat = null;
-        }
-        activeUtterance = null;
-        resolve();
+        finish();
       };
 
       utterance.onerror = (err) => {
         console.warn('[KDS TTS Utterance Error]', err);
-        if (utteranceHeartbeat) {
-          clearInterval(utteranceHeartbeat);
-          utteranceHeartbeat = null;
-        }
-        activeUtterance = null;
-        resolve();
+        finish();
       };
 
       window.speechSynthesis.speak(utterance);
       window.speechSynthesis.resume();
     } catch (err) {
       console.error('[KDS TTS Playback Error]', err);
-      resolve();
+      finish();
     }
   });
 }
@@ -397,7 +518,7 @@ export interface AnnounceOrderOptions {
 
 /**
  * Dual Notification Sequencing: Plays Web Audio chime first, followed by voice announcement.
- * 
+ *
  * Cross-Tab Leader Election:
  * By default, only the elected Leader tab executes the announcement.
  * Pass force = true or { force: true } for manual test sounds or user actions.
@@ -420,7 +541,7 @@ export async function announceOrderNotification(
 
 /**
  * Format dynamic, natural announcement phrasing for incoming orders according to language.
- * 
+ *
  * Rules:
  * - Dine-In Orders: "桌號 [X] 號，有新訂單" / "Table [X], new order"
  * - Take-Out Orders: "外帶訂單，單號 [X]，有新訂單" / "Takeout order #[X]"
@@ -551,4 +672,17 @@ export function formatOrderAnnouncementText(orders: Order[], lang: Language = 'z
     default:
       return `您有 ${orders.length} 筆新訂單待確認：包含 ${listStr}，請廚房確認接單！`;
   }
+}
+
+/** @internal Reset module-level audio state for isolated unit tests */
+export function resetKdsAudioStateForTests(): void {
+  stopSpeech();
+  if (globalAudioCtx && typeof globalAudioCtx.close === 'function') {
+    try {
+      void globalAudioCtx.close();
+    } catch (_) {}
+  }
+  globalAudioCtx = null;
+  hasPrewarmedSpeech = false;
+  cachedVoices = [];
 }

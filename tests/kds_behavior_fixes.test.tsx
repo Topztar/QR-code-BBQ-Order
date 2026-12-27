@@ -21,7 +21,6 @@ vi.mock('../src/context/OrderDataContext', () => ({
 vi.mock('../src/hooks/useKDSContinuousAlarm', () => ({
   useKDSContinuousAlarm: () => ({
     pendingCount: 0,
-    unlockAudioContext: vi.fn(),
   }),
 }));
 
@@ -31,6 +30,8 @@ vi.mock('../src/hooks/useIdleTimeout', () => ({
 
 vi.mock('../src/utils/kdsAudio', () => ({
   unlockAudio: vi.fn().mockResolvedValue(true),
+  bindOneTimeAudioUnlock: vi.fn(() => () => {}),
+  isAudioContextRunning: vi.fn(() => false),
   playOrderChimeSound: vi.fn().mockResolvedValue(undefined),
   playStatusBeepSound: vi.fn().mockResolvedValue(undefined),
   announceOrderNotification: vi.fn().mockResolvedValue(undefined),
@@ -42,6 +43,8 @@ vi.mock('../src/utils/kdsAudio', () => ({
 }));
 
 import { KitchenDisplaySystem } from '../src/components/KitchenDisplaySystem';
+import * as kdsAudio from '../src/utils/kdsAudio';
+import { getKdsAudioLeaderManager, resetKdsAudioLeaderManagerForTests } from '../src/utils/kdsAudioLeader';
 
 function makeOrder(id: string, status: Order['status'] = 'preparing', createdAt = new Date().toISOString()): Order {
   return {
@@ -79,6 +82,8 @@ describe('KitchenDisplaySystem behavior fixes', () => {
 
   afterEach(() => {
     cleanup();
+    resetKdsAudioLeaderManagerForTests();
+    vi.useRealTimers();
     delete (Element.prototype as any).scrollIntoView;
   });
 
@@ -192,5 +197,104 @@ describe('KitchenDisplaySystem behavior fixes', () => {
       />
     );
     expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('Guards playOvertimeBeepSound behind ttsEnabled and isAudioLeader, and checks periodically every 60s', async () => {
+    const originalBC = (globalThis as any).BroadcastChannel;
+    (globalThis as any).BroadcastChannel = undefined;
+    resetKdsAudioLeaderManagerForTests();
+    vi.useFakeTimers();
+
+    try {
+      const overtimeCreatedAt = new Date(Date.now() - 35 * 60 * 1000).toISOString();
+      const overtimeOrder = makeOrder('ORD-OT-1', 'preparing', overtimeCreatedAt);
+
+      // 1. ttsEnabled === false -> must NOT beep
+      window.localStorage.setItem('kds-tts-enabled', 'false');
+      const { unmount: unmountMuted } = render(
+        <KitchenDisplaySystem
+          currentLang="zh"
+          orders={[overtimeOrder]}
+          onUpdateOrderStatus={vi.fn().mockResolvedValue(undefined)}
+          printLogs={[]}
+          onClearPrintLogs={vi.fn().mockResolvedValue(undefined)}
+          printerIp="192.168.123.100"
+          onUpdatePrinterIp={vi.fn().mockResolvedValue({ success: true })}
+          onPrintTestPage={vi.fn().mockResolvedValue({ success: true })}
+        />
+      );
+      expect(kdsAudio.playOvertimeBeepSound).not.toHaveBeenCalled();
+
+      // Verify muted leader badge visual indicator retains DOM ID
+      const badge = document.querySelector('#kds-audio-leader-badge');
+      expect(badge?.textContent).toContain('已靜音');
+      unmountMuted();
+
+      // 2. ttsEnabled === true, isAudioLeader === false -> must NOT beep
+      window.localStorage.setItem('kds-tts-enabled', 'true');
+      vi.mocked(kdsAudio.playOvertimeBeepSound).mockClear();
+      const { unmount: unmountFollower } = render(
+        <KitchenDisplaySystem
+          currentLang="zh"
+          orders={[overtimeOrder]}
+          onUpdateOrderStatus={vi.fn().mockResolvedValue(undefined)}
+          printLogs={[]}
+          onClearPrintLogs={vi.fn().mockResolvedValue(undefined)}
+          printerIp="192.168.123.100"
+          onUpdatePrinterIp={vi.fn().mockResolvedValue({ success: true })}
+          onPrintTestPage={vi.fn().mockResolvedValue({ success: true })}
+        />
+      );
+      // Demote immediately to simulate follower tab
+      act(() => {
+        getKdsAudioLeaderManager().demoteToFollower('other_tab');
+      });
+      vi.mocked(kdsAudio.playOvertimeBeepSound).mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(kdsAudio.playOvertimeBeepSound).not.toHaveBeenCalled();
+      unmountFollower();
+
+      // 3. Order at 29.5 minutes crosses 30 minutes without orders prop changing -> periodic 60s timer fires beep
+      resetKdsAudioLeaderManagerForTests();
+      vi.mocked(kdsAudio.playOvertimeBeepSound).mockClear();
+      const almostOvertimeOrder = makeOrder('ORD-OT-2', 'preparing', new Date(Date.now() - 29.5 * 60 * 1000).toISOString());
+      render(
+        <KitchenDisplaySystem
+          currentLang="en"
+          orders={[almostOvertimeOrder]}
+          onUpdateOrderStatus={vi.fn().mockResolvedValue(undefined)}
+          printLogs={[]}
+          onClearPrintLogs={vi.fn().mockResolvedValue(undefined)}
+          printerIp="192.168.123.100"
+          onUpdatePrinterIp={vi.fn().mockResolvedValue({ success: true })}
+          onPrintTestPage={vi.fn().mockResolvedValue({ success: true })}
+        />
+      );
+      expect(kdsAudio.playOvertimeBeepSound).not.toHaveBeenCalled();
+
+      // Verify manual TTS test button passes (msg, true, currentLang, { force: true })
+      const testBtn = document.querySelector('#kds-tts-test-btn') as HTMLButtonElement;
+      expect(testBtn).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(testBtn);
+        await Promise.resolve();
+      });
+      expect(kdsAudio.announceOrderNotification).toHaveBeenCalledWith(
+        '語音測試，沙貝燒烤祝您用餐愉快',
+        true,
+        'en',
+        { force: true }
+      );
+
+      // Advance 60s so 29.5m order becomes 30.5m
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(kdsAudio.playOvertimeBeepSound).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as any).BroadcastChannel = originalBC;
+    }
   });
 });

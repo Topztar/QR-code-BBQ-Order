@@ -34,6 +34,9 @@ export function useLiveOrders(
   const pendingMutationsRef = useRef<Map<string, number>>(new Map());
   const deletedOrderIdsRef = useRef<BoundedSet<string>>(new BoundedSet(1000));
   const isSnapshotHealthyRef = useRef<boolean>(false);
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const hasServerSnapshotAlignedRef = useRef<boolean>(false);
+  const hasApiBaselineRef = useRef<boolean>(false);
   const isStaffView = activeTab !== 'customer';
   const isStaffAuthenticated = useStaffAuthState();
 
@@ -78,10 +81,34 @@ export function useLiveOrders(
     }
     if (!isStaffView || !isStaffAuthenticated) {
       isSnapshotHealthyRef.current = false;
+      knownOrderIdsRef.current.clear();
+      hasServerSnapshotAlignedRef.current = false;
+      hasApiBaselineRef.current = false;
       return () => {
         unsubscribeOrders();
       };
     }
+
+    const isAlertableNewOrder = (ord: Order): boolean =>
+      ord.isDeleted !== true &&
+      (ord.status === 'pending' ||
+        ord.status === 'pending_kitchen_verification' ||
+        ord.status === 'confirmed');
+
+    const detectAndDispatchNewOrders = (incoming: Order[]) => {
+      const newlyAdded: Order[] = [];
+      for (const ord of incoming) {
+        if (!knownOrderIdsRef.current.has(ord.id)) {
+          knownOrderIdsRef.current.add(ord.id);
+          if (isAlertableNewOrder(ord)) {
+            newlyAdded.push(ord);
+          }
+        }
+      }
+      if (newlyAdded.length > 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sabay_new_orders_detected', { detail: { orders: newlyAdded } }));
+      }
+    };
 
     const fetchOrdersFromApi = async () => {
       if (!sessionAuth.isAuthenticated() || isCancelled) return;
@@ -99,6 +126,14 @@ export function useLiveOrders(
                 customization: it.customization || { spiciness: 0, notes: '', selectedAddOns: [] },
               })) : [],
             }));
+            if (!hasServerSnapshotAlignedRef.current && !hasApiBaselineRef.current) {
+              for (const ord of data as Order[]) {
+                if (ord?.id) knownOrderIdsRef.current.add(ord.id);
+              }
+              hasApiBaselineRef.current = true;
+            } else {
+              detectAndDispatchNewOrders(normalizedData);
+            }
             setOrders(() => reconcileOrders(normalizedData));
           }
         }
@@ -161,31 +196,13 @@ export function useLiveOrders(
           limit(200)
         );
 
-        let isFirstSnapshotOfThisListener = true;
         try { unsubscribeOrders(); } catch (_) {}
 
         unsubscribeOrders = onSnapshot(ordersQuery, (snapshot) => {
           isSnapshotHealthyRef.current = true;
-          if (!isFirstSnapshotOfThisListener) {
-            const newlyAdded: Order[] = [];
-            snapshot.docChanges().forEach(change => {
-              if (change.type === 'added') {
-                const ord = { id: change.doc.id, ...change.doc.data() } as Order;
-                if (ord.isDeleted !== true && (ord.status === 'pending' || ord.status === 'pending_kitchen_verification' || ord.status === 'confirmed')) {
-                  newlyAdded.push(ord);
-                }
-              }
-            });
-            if (newlyAdded.length > 0 && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('sabay_new_orders_detected', { detail: { orders: newlyAdded } }));
-            }
-          } else {
-            isFirstSnapshotOfThisListener = false;
-          }
-
-          const updatedOrders = snapshot.docs
-            .map(doc => ({ id: doc.id, ...doc.data() } as Order))
-            .filter(o => o.isDeleted !== true);
+          const isFromCache = snapshot.metadata?.fromCache === true;
+          const rawDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Order));
+          const updatedOrders = rawDocs.filter(o => o.isDeleted !== true);
           updatedOrders.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
 
           const normalizedOrders = updatedOrders.map(o => ({
@@ -195,6 +212,28 @@ export function useLiveOrders(
               customization: it.customization || { spiciness: 0, notes: '', selectedAddOns: [] },
             })) : [],
           }));
+
+          if (!hasServerSnapshotAlignedRef.current) {
+            if (isFromCache) {
+              // Initial persistentLocalCache snapshot: record known IDs without dispatching alert
+              for (const ord of rawDocs) {
+                knownOrderIdsRef.current.add(ord.id);
+              }
+            } else {
+              hasServerSnapshotAlignedRef.current = true;
+              if (!hasApiBaselineRef.current) {
+                // First authoritative server sync: record baseline IDs silently
+                for (const ord of rawDocs) {
+                  knownOrderIdsRef.current.add(ord.id);
+                }
+              } else {
+                // API already established baseline before Firestore synced
+                detectAndDispatchNewOrders(normalizedOrders);
+              }
+            }
+          } else {
+            detectAndDispatchNewOrders(normalizedOrders);
+          }
 
           retryCount = 0;
           if (fallbackPollInterval) {

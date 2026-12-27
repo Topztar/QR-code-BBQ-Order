@@ -1,7 +1,6 @@
 import React from 'react';
 import { Category, Language } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
-import { unlockAudio } from '../../utils/kdsAudio';
 import { safeStorage } from '../../lib/safeStorage';
 import {
   ChefHat,
@@ -29,10 +28,15 @@ export interface KdsHeaderProps {
   hideOlderCompleted: boolean;
   setHideOlderCompleted: (val: boolean) => void;
   audioNeedsUnlock: boolean;
-  setAudioNeedsUnlock: (val: boolean) => void;
+  handleUnlockAudio: () => Promise<boolean>;
   ttsEnabled: boolean;
   handleToggleTts: () => void;
-  announceOrderNotification: (msg: string, force?: boolean) => void;
+  announceOrderNotification: (
+    text: string,
+    withChime?: boolean,
+    lang?: Language,
+    optionsOrForce?: { force?: boolean } | boolean
+  ) => void | Promise<void>;
   selectedCategory: string;
   setSelectedCategory: (cat: string) => void;
   categories: Category[];
@@ -56,7 +60,7 @@ export const KdsHeader: React.FC<KdsHeaderProps> = React.memo(({
   hideOlderCompleted,
   setHideOlderCompleted,
   audioNeedsUnlock,
-  setAudioNeedsUnlock,
+  handleUnlockAudio,
   ttsEnabled,
   handleToggleTts,
   announceOrderNotification,
@@ -359,9 +363,8 @@ export const KdsHeader: React.FC<KdsHeaderProps> = React.memo(({
                 id="kds-audio-unlock-btn"
                 type="button"
                 onClick={async () => {
-                  await unlockAudio();
-                  setAudioNeedsUnlock(false);
-                  announceOrderNotification('廚房音效與語音已啟用', true);
+                  await handleUnlockAudio();
+                  void announceOrderNotification('廚房音效與語音已啟用', true, currentLang, { force: true });
                 }}
                 className="flex items-center space-x-1.5 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 rounded-lg text-[11px] font-bold animate-pulse transition cursor-pointer"
                 title="點擊以開啟瀏覽器語音與音效播放權限"
@@ -375,11 +378,13 @@ export const KdsHeader: React.FC<KdsHeaderProps> = React.memo(({
               type="button"
               onClick={handleToggleTts}
               className={`flex items-center space-x-1.5 px-3 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
-                ttsEnabled ? 'bg-[#E5B453] text-[#0F0F0F]' : 'text-white/40 hover:text-white'
+                ttsEnabled
+                  ? 'bg-[#E5B453] text-[#0F0F0F]'
+                  : 'bg-white/5 text-white/40 border border-white/10 opacity-75 hover:opacity-100 hover:text-white'
               }`}
               title={ttsEnabled ? '關閉新訂單語音自動播報' : '開啟新訂單語音自動播報'}
             >
-              <Volume2 size={12} className={ttsEnabled ? 'animate-pulse' : ''} />
+              <Volume2 size={12} className={ttsEnabled ? 'animate-pulse' : 'opacity-60'} />
               <span>
                 {ttsEnabled
                   ? currentLang === 'zh'
@@ -395,9 +400,8 @@ export const KdsHeader: React.FC<KdsHeaderProps> = React.memo(({
                 id="kds-tts-test-btn"
                 type="button"
                 onClick={async () => {
-                  await unlockAudio();
-                  setAudioNeedsUnlock(false);
-                  announceOrderNotification('語音測試，沙貝燒烤祝您用餐愉快', true);
+                  await handleUnlockAudio();
+                  void announceOrderNotification('語音測試，沙貝燒烤祝您用餐愉快', true, currentLang, { force: true });
                 }}
                 className="px-2 py-1 hover:bg-white/5 border border-[#E5B453]/20 hover:border-[#E5B453]/40 rounded-lg text-[10px] font-bold text-[#E5B453] hover:text-white transition cursor-pointer"
                 title="測試播放音量與語音廣播"
@@ -417,17 +421,33 @@ export const KdsHeader: React.FC<KdsHeaderProps> = React.memo(({
                   }
                 }}
                 className={`flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
-                  isAudioLeader
-                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                    : 'bg-white/5 text-white/50 border border-white/10 hover:text-white hover:border-white/30'
+                  !ttsEnabled
+                    ? 'bg-white/5 text-white/40 border border-white/10 opacity-50 hover:opacity-80'
+                    : isAudioLeader
+                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      : 'bg-white/5 text-white/50 border border-white/10 hover:text-white hover:border-white/30'
                 }`}
                 title={
-                  isAudioLeader
-                    ? '👑 主播報分頁：此分頁正負責本設備的語音出單播報'
-                    : '👥 副窗靜音待命：已開啟跨分頁自動防重疊機制，此分頁靜音中。點擊可切換為主播報分頁'
+                  !ttsEnabled
+                    ? '語音廣播目前已靜音，請先開啟「語音廣播」'
+                    : isAudioLeader
+                      ? '👑 主播報分頁：此分頁正負責本設備的語音出單播報'
+                      : '👥 副窗靜音待命：已開啟跨分頁自動防重疊機制，此分頁靜音中。點擊可切換為主播報分頁'
                 }
               >
-                <span>{isAudioLeader ? '👑 主音訊' : '👥 副窗待命'}</span>
+                <span>
+                  {isAudioLeader
+                    ? ttsEnabled
+                      ? '👑 主音訊'
+                      : currentLang === 'zh'
+                        ? '👑 主音訊 (已靜音)'
+                        : '👑 Leader (Muted)'
+                    : ttsEnabled
+                      ? '👥 副窗待命'
+                      : currentLang === 'zh'
+                        ? '👥 副窗待命 (已靜音)'
+                        : '👥 Standby (Muted)'}
+                </span>
               </button>
             )}
           </div>

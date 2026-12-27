@@ -2,25 +2,22 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Language } from '../types';
 import {
   unlockAudio,
-  playOrderChimeSound,
+  bindOneTimeAudioUnlock,
+  isAudioContextRunning,
   playStatusBeepSound,
   announceOrderNotification,
-  formatOrderAnnouncementText,
   stopSpeech,
-  speakUtterance,
   playOvertimeBeepSound,
 } from '../utils/kdsAudio';
-import { safeStorage, safeSessionStorage } from '../lib/safeStorage';
+import { safeStorage } from '../lib/safeStorage';
 import { useKdsAudioLeader } from './useKdsAudioLeader';
 
 const localStorage = safeStorage;
 
 export function useKdsAudio(currentLang: Language = 'zh') {
-  const { 
-    isLeader: isAudioLeader, 
-    leaderId: audioLeaderId, 
-    tabId: audioTabId, 
-    claimLeadership: claimAudioLeader 
+  const {
+    isLeader: isAudioLeader,
+    claimLeadership: claimAudioLeader,
   } = useKdsAudioLeader();
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(() => {
     try {
@@ -31,43 +28,34 @@ export function useKdsAudio(currentLang: Language = 'zh') {
     }
   });
 
-  const [audioNeedsUnlock, setAudioNeedsUnlock] = useState<boolean>(() => {
-    try {
-      return safeSessionStorage.getItem('kds-audio-unlocked') !== 'true';
-    } catch {
-      return true;
-    }
-  });
+  // Check actual runtime AudioContext state (F5 reload resets AudioContext to suspended)
+  const [audioNeedsUnlock, setAudioNeedsUnlock] = useState<boolean>(() => !isAudioContextRunning());
 
   const isMountedRef = useRef<boolean>(true);
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       stopSpeech();
     };
   }, []);
 
-  // Auto-listen for user gesture to unlock audio
+  // One-time user gesture unlock listener (removes all 3 events synchronously on first interaction)
   useEffect(() => {
-    const handleGesture = async () => {
-      const unlocked = await unlockAudio();
-      if (unlocked && isMountedRef.current) {
+    if (!audioNeedsUnlock) return;
+    return bindOneTimeAudioUnlock(() => {
+      if (isMountedRef.current) {
         setAudioNeedsUnlock(false);
-        window.removeEventListener('click', handleGesture);
-        window.removeEventListener('keydown', handleGesture);
-        window.removeEventListener('touchstart', handleGesture);
       }
-    };
+    });
+  }, [audioNeedsUnlock]);
 
-    window.addEventListener('click', handleGesture, { once: false });
-    window.addEventListener('keydown', handleGesture, { once: false });
-    window.addEventListener('touchstart', handleGesture, { once: false });
-
-    return () => {
-      window.removeEventListener('click', handleGesture);
-      window.removeEventListener('keydown', handleGesture);
-      window.removeEventListener('touchstart', handleGesture);
-    };
+  const handleUnlockAudio = useCallback(async (): Promise<boolean> => {
+    const unlocked = await unlockAudio();
+    if (unlocked && isMountedRef.current) {
+      setAudioNeedsUnlock(false);
+    }
+    return unlocked;
   }, []);
 
   const handleToggleTts = useCallback(async () => {
@@ -79,8 +67,7 @@ export function useKdsAudio(currentLang: Language = 'zh') {
       console.error(e);
     }
     if (nextState) {
-      await unlockAudio();
-      setAudioNeedsUnlock(false);
+      await handleUnlockAudio();
       const enabledMsg: Record<Language, string> = {
         zh: '語音廣播已開啟',
         en: 'Voice readout enabled',
@@ -91,32 +78,23 @@ export function useKdsAudio(currentLang: Language = 'zh') {
         ru: 'Голосовые оповещения включены',
         es: 'Locución de voz activada'
       };
-      announceOrderNotification(enabledMsg[currentLang] || enabledMsg.zh, true, currentLang, { force: true });
+      void announceOrderNotification(enabledMsg[currentLang] || enabledMsg.zh, true, currentLang, { force: true });
     }
-  }, [ttsEnabled, currentLang]);
+  }, [ttsEnabled, currentLang, handleUnlockAudio]);
 
   const notifyStatusChange = useCallback(() => {
-    playStatusBeepSound();
+    void playStatusBeepSound();
   }, []);
 
   return {
     ttsEnabled,
-    setTtsEnabled,
     audioNeedsUnlock,
-    setAudioNeedsUnlock,
+    handleUnlockAudio,
     handleToggleTts,
     notifyStatusChange,
     announceOrderNotification,
-    playOrderChimeSound,
-    playStatusBeepSound,
     playOvertimeBeepSound,
-    formatOrderAnnouncementText,
-    stopSpeech,
-    speakUtterance,
     isAudioLeader,
-    audioLeaderId,
-    audioTabId,
     claimAudioLeader,
   };
 }
-

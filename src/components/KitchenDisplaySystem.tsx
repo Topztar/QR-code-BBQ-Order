@@ -131,21 +131,21 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   const {
     ttsEnabled,
     audioNeedsUnlock,
-    setAudioNeedsUnlock,
+    handleUnlockAudio,
     handleToggleTts,
     announceOrderNotification,
     playOvertimeBeepSound,
-    stopSpeech,
     notifyStatusChange,
     isAudioLeader,
     claimAudioLeader,
   } = useKdsAudio(currentLang);
 
   // 🔔 KDS Continuous Alarm Loop
-  const { unlockAudioContext } = useKDSContinuousAlarm({
+  useKDSContinuousAlarm({
     orders: deferredOrders,
     intervalMs: 8000,
     enabled: ttsEnabled,
+    lang: currentLang,
   });
 
   // 🍳 Mutex Lock & Role Session Management (SSOT from OrderDataContext)
@@ -240,11 +240,11 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
 
   const isMountedRef = useRef<boolean>(true);
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      stopSpeech();
     };
-  }, [stopSpeech]);
+  }, []);
 
   // Auto-scroll toggle
   const [autoScrollEnabled, setAutoScrollEnabled] = useState<boolean>(() => {
@@ -311,22 +311,28 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   const lastOvertimeBeepRef = useRef<number>(0);
 
   useEffect(() => {
-    const lateCount = orders.filter((o) => {
-      if (!['pending', 'pending_kitchen_verification', 'preparing'].includes(o.status)) return false;
-      const waitMins = (Date.now() - new Date(o.createdAt).getTime()) / 60000;
-      return waitMins >= 30;
-    }).length;
-
-    setOvertimeCount(lateCount);
-
-    if (lateCount > 0) {
+    const evaluateOvertimeOrders = () => {
       const now = Date.now();
-      if (now - lastOvertimeBeepRef.current > 60000) {
-        lastOvertimeBeepRef.current = now;
-        playOvertimeBeepSound();
+      const lateCount = orders.filter((o) => {
+        if (!['pending', 'pending_kitchen_verification', 'preparing'].includes(o.status)) return false;
+        const waitMins = (now - new Date(o.createdAt).getTime()) / 60000;
+        return waitMins >= 30;
+      }).length;
+
+      setOvertimeCount(lateCount);
+
+      if (lateCount > 0 && ttsEnabled && isAudioLeader) {
+        if (now - lastOvertimeBeepRef.current >= 60000) {
+          lastOvertimeBeepRef.current = now;
+          void playOvertimeBeepSound();
+        }
       }
-    }
-  }, [orders, playOvertimeBeepSound]);
+    };
+
+    evaluateOvertimeOrders();
+    const timer = setInterval(evaluateOvertimeOrders, 60000);
+    return () => clearInterval(timer);
+  }, [orders, ttsEnabled, isAudioLeader, playOvertimeBeepSound]);
 
   // Printer Ping Status
   const [pingState, setPingState] = useState<{
@@ -570,7 +576,7 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
   }, [hourlyData]);
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 p-4 lg:p-6 select-none" id="kds-root-workspace" onClick={unlockAudioContext}>
+    <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 p-4 lg:p-6 select-none" id="kds-root-workspace">
       <KdsQuickViewModal
         quickViewOrder={quickViewOrder}
         setQuickViewOrder={setQuickViewOrder}
@@ -622,7 +628,7 @@ export const KitchenDisplaySystem: React.FC<KitchenDisplaySystemProps> = ({
           hideOlderCompleted={hideOlderCompleted}
           setHideOlderCompleted={setHideOlderCompleted}
           audioNeedsUnlock={audioNeedsUnlock}
-          setAudioNeedsUnlock={setAudioNeedsUnlock}
+          handleUnlockAudio={handleUnlockAudio}
           ttsEnabled={ttsEnabled}
           handleToggleTts={handleToggleTts}
           announceOrderNotification={announceOrderNotification}

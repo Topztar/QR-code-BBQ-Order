@@ -13,8 +13,16 @@ export interface UseKdsAudioLeaderReturn {
   leaderId: string | null;
   tabId: string;
   claimLeadership: (force?: boolean) => void;
-  resignLeadership: () => void;
+  resignLeadership: (options?: { standby?: boolean }) => void;
 }
+
+const stableClaimLeadership = (force: boolean = true) => {
+  claimAudioLeadership(force);
+};
+
+const stableResignLeadership = (options?: { standby?: boolean }) => {
+  resignAudioLeadership(options);
+};
 
 export function useKdsAudioLeader(): UseKdsAudioLeaderReturn {
   const [isLeader, setIsLeader] = useState<boolean>(() => isAudioLeader());
@@ -22,13 +30,13 @@ export function useKdsAudioLeader(): UseKdsAudioLeaderReturn {
   const tabId = getAudioTabId();
 
   useEffect(() => {
-    setIsLeader(isAudioLeader());
-    setLeaderId(getAudioLeaderId());
-
     const unsubscribe = subscribeAudioLeader((newIsLeader) => {
       setIsLeader(newIsLeader);
       setLeaderId(getAudioLeaderId());
     });
+
+    setIsLeader(isAudioLeader());
+    setLeaderId(getAudioLeaderId());
 
     return () => {
       unsubscribe();
@@ -39,7 +47,7 @@ export function useKdsAudioLeader(): UseKdsAudioLeaderReturn {
     isLeader,
     leaderId,
     tabId,
-    claimLeadership: (force: boolean = true) => claimAudioLeadership(force),
-    resignLeadership: () => resignAudioLeadership(),
+    claimLeadership: stableClaimLeadership,
+    resignLeadership: stableResignLeadership,
   };
 }
