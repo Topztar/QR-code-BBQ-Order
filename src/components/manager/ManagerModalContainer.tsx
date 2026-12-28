@@ -33,7 +33,7 @@ export interface ManagerModalContainerProps {
   setCheckoutSuccessData?: (data: any) => void;
   handleSavePointsAdjustment: (amount: number) => { success: boolean; error?: string } | Promise<{ success: boolean; error?: string }>;
   loadMembers: () => void | Promise<void>;
-  handleBulkDeleteOrders: (thresholdDate: string) => void | Promise<void>;
+  handleBulkDeleteOrders: (thresholdDate: string, staffPin?: string) => void | Promise<void>;
   handleExportOrdersReport: () => void;
   isBulkDeleting: boolean;
   printConfirmData?: PrintConfirmData | null;

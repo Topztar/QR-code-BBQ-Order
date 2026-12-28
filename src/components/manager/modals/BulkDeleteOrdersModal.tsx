@@ -6,7 +6,7 @@ import { ModalErrorBoundary } from '../../common/ModalErrorBoundary';
 export interface BulkDeleteOrdersModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmDelete: (thresholdDate: string) => Promise<void> | void;
+  onConfirmDelete: (thresholdDate: string, staffPin: string) => Promise<void> | void;
   onExportReport: () => Promise<void> | void;
   isBulkDeleting: boolean;
 }
@@ -20,11 +20,13 @@ export const BulkDeleteOrdersModal: React.FC<BulkDeleteOrdersModalProps> = ({
 }) => {
   const [thresholdDate, setThresholdDate] = useState<string>('');
   const [confirmText, setConfirmText] = useState<string>('');
+  const [staffPin, setStaffPin] = useState<string>('');
 
   useEffect(() => {
     if (isOpen) {
       setThresholdDate('');
       setConfirmText('');
+      setStaffPin('');
     }
   }, [isOpen]);
 
@@ -35,17 +37,21 @@ export const BulkDeleteOrdersModal: React.FC<BulkDeleteOrdersModalProps> = ({
     }
     setThresholdDate('');
     setConfirmText('');
+    setStaffPin('');
     onClose();
   };
 
-  const isDirty = thresholdDate !== '' || confirmText !== '';
+  const isDirty = thresholdDate !== '' || confirmText !== '' || staffPin !== '';
   useModalEscape(isOpen, handleClose, isDirty);
 
   if (!isOpen) return null;
 
+  const trimmedPin = staffPin.trim();
+  const canConfirmDelete = confirmText === 'DELETE' && Boolean(thresholdDate) && trimmedPin.length > 0 && !isBulkDeleting;
+
   const handleDelete = async () => {
-    if (confirmText !== 'DELETE' || !thresholdDate || isBulkDeleting) return;
-    await onConfirmDelete(thresholdDate);
+    if (!canConfirmDelete) return;
+    await onConfirmDelete(thresholdDate, trimmedPin);
   };
 
   return (
@@ -99,16 +105,33 @@ export const BulkDeleteOrdersModal: React.FC<BulkDeleteOrdersModalProps> = ({
           </div>
 
           <div className="bg-[#0A0A0A] p-4 rounded-lg border border-rose-500/20 space-y-2">
-            <label className="text-[11px] font-bold text-rose-400 block">
+            <label htmlFor="bulk-delete-confirm-text" className="text-[11px] font-bold text-rose-400 block">
               為防止誤操作，請在下方輸入大寫{' '}
               <span className="font-mono text-white bg-rose-500/20 px-1 rounded">DELETE</span>
             </label>
             <input
+              id="bulk-delete-confirm-text"
               type="text"
               placeholder="DELETE"
               className="w-full bg-black border border-rose-500/30 rounded px-3 py-2 text-white font-mono text-sm focus:border-rose-500 outline-none transition"
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
+            />
+          </div>
+
+          <div className="bg-[#0A0A0A] p-4 rounded-lg border border-rose-500/20 space-y-2">
+            <label htmlFor="bulk-delete-staff-pin" className="text-[11px] font-bold text-amber-400 block">
+              安全二次驗證：請輸入管理員解鎖 PIN 碼 (Staff PIN)
+            </label>
+            <input
+              id="bulk-delete-staff-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="請輸入 6 位數員工 PIN 碼"
+              className="w-full bg-black border border-amber-500/30 rounded px-3 py-2 text-white font-mono text-sm focus:border-amber-500 outline-none transition"
+              value={staffPin}
+              onChange={(e) => setStaffPin(e.target.value)}
             />
           </div>
 
@@ -124,9 +147,9 @@ export const BulkDeleteOrdersModal: React.FC<BulkDeleteOrdersModalProps> = ({
             <button
               type="button"
               onClick={handleDelete}
-              disabled={isBulkDeleting || confirmText !== 'DELETE' || !thresholdDate}
+              disabled={!canConfirmDelete}
               className={`flex-1 py-3 rounded-lg font-bold text-xs transition active:scale-95 flex items-center justify-center space-x-2 ${
-                isBulkDeleting || confirmText !== 'DELETE' || !thresholdDate
+                !canConfirmDelete
                   ? 'bg-rose-500/20 text-rose-500/50 cursor-not-allowed border border-rose-500/20'
                   : 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer shadow-lg shadow-rose-900/50'
               }`}

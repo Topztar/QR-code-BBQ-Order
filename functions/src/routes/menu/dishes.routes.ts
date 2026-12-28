@@ -5,10 +5,9 @@ import {
   setCachedMenu,
   CACHE_TTL_MS,
   processMenuItemSoldOut,
-  cleanupMenuImages,
+  markStoreStatusSummaryDirty,
 } from '../../helpers';
 import { invalidatePublicBootstrapCache } from '../bootstrap';
-import { markStoreStatusSummaryDirty } from '../../helpers';
 import type { MenuRouteContext, RouteRegister } from './images.routes';
 import { MENU_ITEM_SELECT_FIELDS, normalizeMenuItemDoc } from '../routeHelpers';
 
@@ -22,7 +21,7 @@ export function registerMenuDishesRoutes(
   },
   ctx: MenuRouteContext
 ) {
-  const { db, storageBucket, requireStaffAuth, sendErrorResponse } = ctx;
+  const { db, requireStaffAuth, sendErrorResponse } = ctx;
   const { get, post, put, patch, del } = helpers;
 
   // 3. Get Menu
@@ -151,17 +150,7 @@ export function registerMenuDishesRoutes(
 
       Object.assign(data, applyInventoryLinkage(oldData, data));
 
-      if (
-        data.image !== undefined ||
-        data.thumbnailUrl !== undefined ||
-        data.avifUrl !== undefined ||
-        data.avifThumbnailUrl !== undefined
-      ) {
-        cleanupMenuImages(oldData, data, storageBucket).catch((err) => {
-          console.warn(`[Menu Update] Storage cleanup note for ${id}:`, err?.message);
-        });
-      }
-
+      // Orphan image cleanup is handled asynchronously by the onMenuItemWritten Firestore trigger.
       await docRef.set(data, { merge: true });
       invalidatePublicBootstrapCache();
       if (
@@ -202,13 +191,8 @@ export function registerMenuDishesRoutes(
       }
 
       if (docSnap.exists) {
-        const itemData = docSnap.data();
-        cleanupMenuImages(itemData, null, storageBucket).catch((err) => {
-          console.warn(`[Menu Delete] Storage cleanup note for ${id}:`, err?.message);
-        });
+        // Orphan image cleanup is handled asynchronously by the onMenuItemWritten Firestore trigger.
         await docRef.delete();
-      } else {
-        await db.collection('menu').doc(id).delete();
       }
 
       invalidatePublicBootstrapCache();

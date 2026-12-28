@@ -131,6 +131,8 @@ export const MenuItemsCatalogTable: React.FC<MenuItemsCatalogTableProps> = ({
                         alt={getLocalizedText(item.name, currentLang)}
                         pictureClassName="w-10 h-10 flex-shrink-0 block"
                         className="w-10 h-10 object-cover rounded-lg bg-black flex-shrink-0 border border-white/10"
+                        loading="lazy"
+                        decoding="async"
                         logContext={`[ManagerMenuTab Image Error] Dish ID: ${item.id}`}
                         fallback={
                           <div

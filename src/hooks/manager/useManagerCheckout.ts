@@ -477,9 +477,14 @@ export function useManagerCheckout({
     }
   };
 
-  const handleBulkDeleteOrders = async (dateStr?: string) => {
+  const handleBulkDeleteOrders = async (dateStr?: string, pinOverride?: string) => {
     if (!dateStr) {
       alert('請選擇截止日期');
+      return;
+    }
+    const effectivePin = (pinOverride || staffPin || '').trim();
+    if (!effectivePin) {
+      alert('請輸入管理員安全驗證 PIN 碼');
       return;
     }
     const targetDate = new Date(dateStr);
@@ -489,11 +494,11 @@ export function useManagerCheckout({
     try {
       const res = await apiFetch('/api/admin/orders/batch-delete', {
         method: 'POST',
-        headers: { 
+        headers: {
           'Content-Type': 'application/json',
-          'X-Staff-PIN': staffPin || ''
+          'X-Staff-PIN': effectivePin
         },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           targetDate: targetDate.toISOString(),
           idempotencyKey: crypto.randomUUID()
         })

@@ -23,16 +23,6 @@ export function registerStaffRoutes(app: express.Application, ctx: RouteContext)
   const takeoutScanLimiter = createRateLimiter(30, 60 * 1000, '外帶掃碼領號');
   const { get, post, put } = createDualPrefixRouter(app);
 
-get('/push-notifications', async (_req, res) => {
-  try {
-    res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
-    const logsDoc = await db.collection('settings').doc('logs').get();
-    res.json(logsDoc.data()?.promoNotifications || []);
-  } catch (error) {
-    sendErrorResponse(res, error);
-  }
-});
-
 // --- POST/PUT/DELETE APIs ---
 
 get('/staff/verify', requireStaffAuth, (req, res) => {
@@ -188,29 +178,6 @@ put('/staff/pin', requireStaffAuth, requireStaffRole('admin'), async (req, res) 
     return res.json({ success: true, message: result.message });
   } catch (error) {
     console.error('Error updating PIN:', error);
-    sendErrorResponse(res, error);
-  }
-});
-
-// 37. Update Printer PIN (POST compatibility endpoint for ManagerDashboard)
-post('/send-promo-push', requireStaffAuth, async (req, res) => {
-  const data = req.body;
-  const newNotif = {
-    id: `notif-${Date.now()}`,
-    timestamp: new Date().toLocaleTimeString(),
-    title: data.title || '沙貝限時優惠 🇹🇭',
-    message: data.message || '老闆瘋了！即刻點餐全單享特別折扣！',
-    badge: data.badge || 'PROMO',
-    isRead: false
-  };
-  try {
-    const logsDoc = await db.collection('settings').doc('logs').get();
-    let notifs = logsDoc.data()?.promoNotifications || [];
-    notifs.push(newNotif);
-    if (notifs.length > 100) notifs = notifs.slice(-100);
-    await db.collection('settings').doc('logs').set({ promoNotifications: notifs }, { merge: true });
-    res.status(201).json(newNotif);
-  } catch (error) {
     sendErrorResponse(res, error);
   }
 });

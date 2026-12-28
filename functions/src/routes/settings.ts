@@ -396,6 +396,10 @@ export function registerSettingsRoutes(app: express.Application, ctx: RouteConte
       const reservationsSnapshot = await db.collection('reservations').select().get();
       await commitChunkedDeletes(reservationsSnapshot.docs);
 
+      // 3b. Delete top-level inventoryLogs collection (chunked at 450 docs per batch)
+      const inventoryLogsSnapshot = await db.collection('inventoryLogs').select().get();
+      await commitChunkedDeletes(inventoryLogsSnapshot.docs);
+
       // 4. Reset tables status to available and clear preservedFor / preservedSource
       const tablesSnapshot = await db.collection('tables').select().get();
       for (let i = 0; i < tablesSnapshot.docs.length; i += BATCH_CHUNK_SIZE) {

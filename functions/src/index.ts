@@ -45,7 +45,7 @@ const allowedOrigins = [
   'http://localhost:3001'
 ];
 
-app.use(cors({
+const corsMiddleware = cors({
   origin: (origin, callback) => {
     // 允許無 origin 的請求 (如同源請求、後端直接呼叫、行動裝置 Webview)
     if (!origin) return callback(null, true);
@@ -55,13 +55,9 @@ app.use(cors({
     return callback(null, false);
   },
   credentials: true
-}));
-app.use(compression({ threshold: 1024 }));
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ limit: '10mb', extended: true }));
+});
 
-// 🛡️ Security Headers Middleware
-app.use((_req, res, next) => {
+const securityHeadersMiddleware: express.RequestHandler = (_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-XSS-Protection', '1; mode=block');
@@ -72,7 +68,15 @@ app.use((_req, res, next) => {
     "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.firebaseapp.com https://*.googleapis.com https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://recaptcha.net/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.googleusercontent.com https:; connect-src 'self' blob: https://*.firebaseio.com wss://*.firebaseio.com https://*.googleapis.com https://firestore.googleapis.com https://*.cloudfunctions.net https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseapp.com https://www.google.com/recaptcha/ https://recaptcha.net/ https://*.firebaseappcheck.googleapis.com http://127.0.0.1:8060 http://localhost:8060; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.google.com/recaptcha/ https://recaptcha.net/; worker-src 'self' blob:; object-src 'none'; base-uri 'self';"
   );
   next();
-});
+};
+
+app.use(corsMiddleware);
+app.use(compression({ threshold: 1024 }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
+// 🛡️ Security Headers Middleware
+app.use(securityHeadersMiddleware);
 
 // 🚦 記憶體 IP 速率限制器 (Rate Limiter for public write endpoints)
 interface RateLimitBucket {
@@ -153,6 +157,8 @@ export const requireAppCheck = async (req: express.Request, _res: express.Respon
 // 路由模組 imports (Phase 3 拆分)
 // ============================================================
 import { registerMenuRoutes } from './routes/menu';
+import { registerMenuImagesRoutes } from './routes/menu/images.routes';
+import { createDualPrefixRouter } from './routes/routeHelpers';
 import { registerBootstrapRoutes } from './routes/bootstrap';
 import { registerInventoryRoutes } from './routes/inventory';
 import { registerTablesRoutes } from './routes/tables';
@@ -196,14 +202,27 @@ app.use((req: any, res: any) => {
 export const api = onRequest({ cors: true, invoker: 'public' }, app);
 
 // 🛡️ Dedicated High-Memory Pool for Heavy Image Processing
-// Avoids scaling up the monolith memory footprint and protects standard JSON APIs from Sharp AVIF OOM crashes
-export const imageApi = onRequest({ 
-  memory: '1GiB', 
-  concurrency: 10, 
-  timeoutSeconds: 60, 
-  cors: true, 
-  invoker: 'public' 
-}, app);
+// Mounts a lightweight Express app containing ONLY image upload/proxy routes so the 1GiB pool
+// does not expose or initialize all 9 business route modules.
+const imageApp = express();
+imageApp.set('trust proxy', 1);
+imageApp.use(corsMiddleware);
+imageApp.use(express.json({ limit: '10mb' }));
+imageApp.use(express.urlencoded({ limit: '10mb', extended: true }));
+imageApp.use(securityHeadersMiddleware);
+const imageRouter = createDualPrefixRouter(imageApp);
+registerMenuImagesRoutes({ get: imageRouter.get, post: imageRouter.post }, routeCtx);
+imageApp.use((req: any, res: any) => {
+  res.status(404).json({ error: `無效的圖片 API 請求: ${req.method} ${req.path}` });
+});
+
+export const imageApi = onRequest({
+  memory: '1GiB',
+  concurrency: 10,
+  timeoutSeconds: 60,
+  cors: true,
+  invoker: 'public'
+}, imageApp);
 
 // ============================================================
 // ⚡ Firestore Event Trigger — 孤兒圖片自動非同步清理 (Suggestion 1)

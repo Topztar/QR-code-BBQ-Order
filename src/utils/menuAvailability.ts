@@ -1,37 +1,29 @@
+import { isMenuItemAvailable } from '@sabay/shared';
 import { MenuItem, SoldOutType } from '../types';
 import { getTaiwanDateString } from './dateUtils';
 
 /**
  * Evaluates the effective availability of a menu item based on dual-mode sold-out settings.
+ * Delegates to the `@sabay/shared` SSOT evaluator (`isMenuItemAvailable`) so frontend,
+ * `/api/bootstrap`, `/api/store-status`, and `POST /api/orders` stay 100% consistent.
  */
 export function evaluateDishAvailability(
   item: Partial<MenuItem>,
   todayStr: string = getTaiwanDateString()
 ): { isAvailable: boolean; effectiveSoldOutType: SoldOutType } {
-  // 0. Auto-Sold-Out Linkage: if inventory tracking is enabled and stock <= 0, automatically lock as sold out
-  if (item.trackInventory && typeof item.inventoryCount === 'number' && item.inventoryCount <= 0) {
-    return { isAvailable: false, effectiveSoldOutType: item.soldOutType === 'daily' ? 'daily' : 'permanent' };
-  }
-
-  // 1. Explicit soldOutType overrides
-  if (item.soldOutType === 'permanent') {
-    return { isAvailable: false, effectiveSoldOutType: 'permanent' };
-  }
-  if (item.soldOutType === 'daily') {
-    if (item.soldOutDate === todayStr) {
-      return { isAvailable: false, effectiveSoldOutType: 'daily' };
-    }
-    // Date has passed midnight UTC+8! Auto-reset to available (zero inventory already returned above)
-    return { isAvailable: true, effectiveSoldOutType: 'none' };
-  }
-  if (item.soldOutType === 'none') {
+  const result = isMenuItemAvailable(item, todayStr);
+  if (result.available) {
     return { isAvailable: true, effectiveSoldOutType: 'none' };
   }
 
-  // 2. Backward compatibility for legacy items without soldOutType
-  if (item.available === false || (item as any).isSoldOut === true) {
-    return { isAvailable: false, effectiveSoldOutType: 'permanent' };
+  if (result.reason === 'out_of_stock') {
+    return {
+      isAvailable: false,
+      effectiveSoldOutType: item.soldOutType === 'daily' ? 'daily' : 'permanent',
+    };
   }
-
-  return { isAvailable: true, effectiveSoldOutType: 'none' };
+  if (result.reason === 'daily_sold_out') {
+    return { isAvailable: false, effectiveSoldOutType: 'daily' };
+  }
+  return { isAvailable: false, effectiveSoldOutType: 'permanent' };
 }

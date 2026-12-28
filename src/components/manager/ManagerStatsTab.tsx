@@ -28,6 +28,7 @@ import {
 import { Ingredient, Language } from '../../types';
 import { getLocalizedText } from '../../utils/i18n';
 import PrintLogsD3Chart from '../PrintLogsD3Chart';
+import { DishPicture } from '../common/DishPicture';
 
 interface ManagerStatsTabProps {
   currentLang: Language;
@@ -193,7 +194,7 @@ export const ManagerStatsTab: React.FC<ManagerStatsTabProps> = ({
           </h4>
           <p className="text-white/40 text-xs text-sans">用以分析哪些料理為沙貝之金雞母類別</p>
           <div className="h-64 pt-3" id="revenue-barchart-container">
-            <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 320, height: 240 }}>
               <BarChart data={chartCategoryData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
                 <XAxis dataKey="name" tick={{ fill: 'rgba(255,255,255,0.4)', fontSize: 10 }} axisLine={false} />
@@ -213,7 +214,7 @@ export const ManagerStatsTab: React.FC<ManagerStatsTabProps> = ({
           <p className="text-white/40 text-xs text-sans">視覺化分析今日不同餐點類別之營業額佔比份額</p>
           <div className="h-64 pt-3 flex flex-col md:flex-row items-center justify-center gap-2" id="piechart-container">
             <div className="w-1/2 h-full min-h-[160px] relative">
-              <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 180, height: 220 }}>
                 <PieChart>
                   <Pie
                     data={chartCategoryData}
@@ -269,7 +270,7 @@ export const ManagerStatsTab: React.FC<ManagerStatsTabProps> = ({
           </h4>
           <p className="text-white/40 text-xs text-sans">營業時間 17:30 - 00:30。有助於適當調度內外場人力。</p>
           <div className="h-64 pt-3" id="busy-hours-linechart-container">
-            <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 320, height: 240 }}>
               <LineChart data={chartHourlyData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
                 <XAxis dataKey="用餐時段" tick={{ fill: 'rgba(255,255,255,0.4)', fontSize: 10 }} axisLine={false} />
@@ -393,12 +394,28 @@ export const ManagerStatsTab: React.FC<ManagerStatsTabProps> = ({
                       className="flex items-center justify-between bg-[#1f1f1f] p-2 border border-white/5 rounded-lg text-xs"
                     >
                       <div className="flex items-center space-x-2 truncate">
-                        <img
-                          src={item.image || 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&q=80&w=150'}
-                          alt={getLocalizedText(item.name, currentLang)}
-                          className="w-8 h-8 object-cover rounded bg-black flex-shrink-0"
-                          referrerPolicy="no-referrer"
-                        />
+                        {item.image ? (
+                          <DishPicture
+                            avifSrc={item.avifThumbnailUrl}
+                            primarySrc={item.thumbnailUrl || item.image}
+                            fallbackSrc={item.image}
+                            alt={getLocalizedText(item.name, currentLang)}
+                            pictureClassName="w-8 h-8 flex-shrink-0 block"
+                            className="w-8 h-8 object-cover rounded bg-black flex-shrink-0"
+                            loading="lazy"
+                            decoding="async"
+                            logContext={`[ManagerStatsTab Popular Image Error] Dish ID: ${item.id}`}
+                            fallback={
+                              <div className="w-8 h-8 rounded bg-zinc-800 border border-white/10 flex-shrink-0 flex items-center justify-center text-xs text-zinc-500">
+                                🥣
+                              </div>
+                            }
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded bg-zinc-800 border border-white/10 flex-shrink-0 flex items-center justify-center text-xs text-zinc-500">
+                            🥣
+                          </div>
+                        )}
                         <div className="truncate">
                           <p className="font-bold text-white truncate">{getLocalizedText(item.name, currentLang)}</p>
                           <p className="text-[9px] text-zinc-400 font-mono">ID: {item.id} • NT$ {item.price}</p>
@@ -472,12 +489,28 @@ export const ManagerStatsTab: React.FC<ManagerStatsTabProps> = ({
                     }`}
                   >
                     <div className="flex items-center space-x-2 truncate">
-                      <img
-                        src={item.image || 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&q=80&w=150'}
-                        alt={getLocalizedText(item.name, currentLang)}
-                        className="w-8 h-8 object-cover rounded bg-black flex-shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
+                      {item.image ? (
+                        <DishPicture
+                          avifSrc={item.avifThumbnailUrl}
+                          primarySrc={item.thumbnailUrl || item.image}
+                          fallbackSrc={item.image}
+                          alt={getLocalizedText(item.name, currentLang)}
+                          pictureClassName="w-8 h-8 flex-shrink-0 block"
+                          className="w-8 h-8 object-cover rounded bg-black flex-shrink-0"
+                          loading="lazy"
+                          decoding="async"
+                          logContext={`[ManagerStatsTab Candidate Image Error] Dish ID: ${item.id}`}
+                          fallback={
+                            <div className="w-8 h-8 rounded bg-zinc-800 border border-white/10 flex-shrink-0 flex items-center justify-center text-xs text-zinc-500">
+                              🥣
+                            </div>
+                          }
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded bg-zinc-800 border border-white/10 flex-shrink-0 flex items-center justify-center text-xs text-zinc-500">
+                          🥣
+                        </div>
+                      )}
                       <div className="truncate">
                         <p className="font-bold text-white truncate">{getLocalizedText(item.name, currentLang)}</p>
                         <p className="text-[10px] text-zinc-400 font-mono">Category: {item.category}</p>

@@ -21,7 +21,7 @@ import {
 } from './tables.validator';
 
 let cachedReservationsData: { data: any[]; dateStr: string; timestamp: number } | null = null;
-const RESERVATIONS_CACHE_TTL_MS = 30 * 1000;
+const RESERVATIONS_CACHE_TTL_MS = 120 * 1000;
 
 export function invalidateReservationsCache() {
   cachedReservationsData = null;

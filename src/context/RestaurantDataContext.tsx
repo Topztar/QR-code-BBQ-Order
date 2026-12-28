@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo,
 import { MenuItem, Ingredient, Category, TableConfig, OperatingHourSlot, Reservation, SoldOutType } from '../types';
 import { apiFetch } from '../lib/api';
 import { sessionAuth } from '../lib/sessionAuth';
+import { useStaffAuthState } from '../hooks/useStaffAuthState';
 import { isFirebaseSyncEnabled, startFirebaseSync, stopFirebaseSync, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { INITIAL_MENU, INITIAL_CATEGORIES, loadData } from '../data';
 import { getMsUntilTaiwanMidnight } from '../utils/dateUtils';
@@ -91,6 +92,7 @@ interface ProviderProps {
 }
 
 export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
+  const isStaffAuthenticated = useStaffAuthState();
   const recentMenuMutationsRef = useRef<Map<string, { item: Partial<MenuItem>; expiresAt: number }>>(new Map());
   const applyRecentMenuMutations = (items: MenuItem[]): MenuItem[] => {
     if (recentMenuMutationsRef.current.size === 0) return items;
@@ -416,7 +418,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
     let unsubscribeTables = () => {};
     let isCancelled = false;
 
-    if (syncActive && isFirebaseSyncEnabled() && isStaffView) {
+    if (syncActive && isFirebaseSyncEnabled() && isStaffView && isStaffAuthenticated) {
       (async () => {
         try {
           const [db, { collection, onSnapshot, query, limit }] = await Promise.all([
@@ -486,7 +488,7 @@ export function RestaurantDataProvider({ children, activeTab }: ProviderProps) {
       unsubscribeCategories();
       unsubscribeTables();
     };
-  }, [isStaffView, syncActive]);
+  }, [isStaffView, syncActive, isStaffAuthenticated]);
 
   const menuActions = useMenuAndCategoryActions({
     menuItems, setMenuItems, categories, setCategories,

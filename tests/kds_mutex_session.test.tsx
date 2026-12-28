@@ -3,18 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { KDS_LEASE_DURATION_MS, KDS_HEARTBEAT_INTERVAL_MS, isKdsLeaseActiveByOther } from '@sabay/shared';
 
-type SnapshotCallback = (snapshot: {
-  exists: () => boolean;
-  data: () => Record<string, any>;
-  metadata: { fromCache: boolean; hasPendingWrites: boolean };
-}) => void;
-
 const mockState = {
-  snapshotCallbacks: [] as SnapshotCallback[],
   apiFetch: vi.fn(),
   isStaffAuthenticated: true,
-  isFirebaseSyncEnabled: true,
-  firebaseUser: { uid: 'staff-uid-1' } as { uid: string } | null,
+  onSnapshotCalled: 0,
 };
 
 vi.mock('../src/hooks/useStaffAuthState', () => ({
@@ -33,16 +25,14 @@ vi.mock('../src/lib/sessionAuth', () => ({
 }));
 
 vi.mock('../src/lib/firebase', () => ({
-  isFirebaseSyncEnabled: () => mockState.isFirebaseSyncEnabled,
-  ensureFirebaseAuthReady: async () => mockState.firebaseUser,
+  isFirebaseSyncEnabled: () => true,
+  ensureFirebaseAuthReady: async () => ({ uid: 'staff-uid-1' }),
   getFirestoreDb: async () => ({ __mockDb: true }),
   getFirestoreModule: async () => ({
     doc: (_db: any, col: string, id: string) => ({ col, id }),
-    onSnapshot: (_ref: any, onNext: SnapshotCallback) => {
-      mockState.snapshotCallbacks.push(onNext);
-      return () => {
-        mockState.snapshotCallbacks = mockState.snapshotCallbacks.filter((cb) => cb !== onNext);
-      };
+    onSnapshot: () => {
+      mockState.onSnapshotCalled += 1;
+      return () => {};
     },
   }),
 }));
@@ -57,19 +47,29 @@ async function flushMicrotasks() {
   });
 }
 
-describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption', () => {
+describe('useKdsMutexSession — Multi-Station Alignment, 180s Heartbeat & Zero Dead Listeners', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockState.snapshotCallbacks = [];
     mockState.isStaffAuthenticated = true;
-    mockState.isFirebaseSyncEnabled = true;
-    mockState.firebaseUser = { uid: 'staff-uid-1' };
+    mockState.onSnapshotCalled = 0;
     window.localStorage.clear();
     window.sessionStorage.clear();
 
     mockState.apiFetch.mockImplementation(async (url: string) => {
       if (url === '/api/kds/claim-kitchen') {
-        return { ok: true, status: 200, json: async () => ({ success: true }) };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            session: {
+              activeKitchenDeviceId: 'tab_self',
+              claimedAt: new Date().toISOString(),
+              lastHeartbeat: new Date().toISOString(),
+              leaseExpiresAt: Date.now() + KDS_LEASE_DURATION_MS,
+            },
+          }),
+        };
       }
       if (url === '/api/kds/heartbeat') {
         return { ok: true, status: 200, json: async () => ({ success: true }) };
@@ -85,7 +85,10 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     vi.useRealTimers();
   });
 
-  it('isKdsLeaseActiveByOther accurately distinguishes active vs expired vs self leases', () => {
+  it('Uses tuned 180s heartbeat and 450s lease constants and accurately checks lease expiry', () => {
+    expect(KDS_HEARTBEAT_INTERVAL_MS).toBe(180_000);
+    expect(KDS_LEASE_DURATION_MS).toBe(450_000);
+
     const now = Date.now();
     expect(
       isKdsLeaseActiveByOther(
@@ -104,8 +107,8 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
       isKdsLeaseActiveByOther(
         {
           activeKitchenDeviceId: 'tab_other',
-          claimedAt: new Date(now - 300_000).toISOString(),
-          lastHeartbeat: new Date(now - 200_000).toISOString(),
+          claimedAt: new Date(now - 600_000).toISOString(),
+          lastHeartbeat: new Date(now - 500_000).toISOString(),
           leaseExpiresAt: new Date(now - 50_000).toISOString(),
         },
         'tab_self',
@@ -127,7 +130,21 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     ).toBe(true);
   });
 
-  it('Rapid page-switch test: 10 switches kitchen -> cashier -> kitchen keeps kdsTabId stable and fires 0 preemption popups', async () => {
+  it('Does not open legacy singleton kds_presence/kitchen Firestore onSnapshot listener in multi-station mode', async () => {
+    const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
+    await flushMicrotasks();
+
+    await act(async () => {
+      const claimRes = await result.current.handleClaimKitchenRole(false);
+      expect(claimRes.success).toBe(true);
+    });
+
+    expect(mockState.onSnapshotCalled).toBe(0);
+    expect(result.current.kdsRole).toBe('kitchen');
+    expect(result.current.kdsSession?.activeKitchenDeviceId).toBe('tab_self');
+  });
+
+  it('Rapid page-switch test: 10 switches kitchen -> cashier -> kitchen keeps kdsTabId stable and respects cooldown', async () => {
     const { result, rerender } = renderHook(
       ({ activeTab }) => useKdsMutexSession(activeTab, true, true),
       { initialProps: { activeTab: 'kitchen' } }
@@ -138,14 +155,12 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     expect(initialTabId).toMatch(/^tab_/);
     expect(window.sessionStorage.getItem('sabay_kds_tab_id')).toBe(initialTabId);
 
-    // Initial claim succeeds
     await act(async () => {
       const claimRes = await result.current.handleClaimKitchenRole(false);
       expect(claimRes.success).toBe(true);
     });
     expect(mockState.apiFetch).toHaveBeenCalledTimes(1);
 
-    // Switch kitchen -> cashier -> kitchen 10 times consecutively
     for (let i = 0; i < 10; i++) {
       rerender({ activeTab: 'cashier' });
       rerender({ activeTab: 'kitchen' });
@@ -158,64 +173,7 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     expect(result.current.currentDeviceId).toBe(initialTabId);
     expect(result.current.isKitchenPreempted).toBe(false);
     expect(result.current.kdsRole).toBe('kitchen');
-    // Cooldown prevents redundant claim spam during rapid tab switches
     expect(mockState.apiFetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('Stale-cache test: ignores fromCache=true and expired server snapshots with 0 false popups', async () => {
-    const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
-    await flushMicrotasks();
-
-    await act(async () => {
-      await result.current.handleClaimKitchenRole(false);
-    });
-    expect(mockState.snapshotCallbacks.length).toBe(1);
-
-    const now = Date.now();
-    // 1. Stale IndexedDB cache snapshot claiming another tablet is owner -> MUST be ignored
-    await act(async () => {
-      mockState.snapshotCallbacks[0]({
-        exists: () => true,
-        data: () => ({
-          activeKitchenDeviceId: 'tab_stale_cached_other',
-          lastHeartbeat: new Date(now).toISOString(),
-          leaseExpiresAt: new Date(now + KDS_LEASE_DURATION_MS).toISOString(),
-        }),
-        metadata: { fromCache: true, hasPendingWrites: false },
-      });
-    });
-    expect(result.current.isKitchenPreempted).toBe(false);
-    expect(result.current.kdsRole).toBe('kitchen');
-
-    // 2. Server-confirmed snapshot with an EXPIRED lease from another tablet -> MUST be ignored
-    await act(async () => {
-      mockState.snapshotCallbacks[0]({
-        exists: () => true,
-        data: () => ({
-          activeKitchenDeviceId: 'tab_expired_other',
-          lastHeartbeat: new Date(now - 300_000).toISOString(),
-          leaseExpiresAt: new Date(now - 150_000).toISOString(),
-        }),
-        metadata: { fromCache: false, hasPendingWrites: false },
-      });
-    });
-    expect(result.current.isKitchenPreempted).toBe(false);
-    expect(result.current.kdsRole).toBe('kitchen');
-
-    // 3. Server-confirmed snapshot with own tabId -> confirms lock cleanly
-    await act(async () => {
-      mockState.snapshotCallbacks[0]({
-        exists: () => true,
-        data: () => ({
-          activeKitchenDeviceId: result.current.currentDeviceId,
-          lastHeartbeat: new Date(now).toISOString(),
-          leaseExpiresAt: new Date(now + KDS_LEASE_DURATION_MS).toISOString(),
-        }),
-        metadata: { fromCache: false, hasPendingWrites: false },
-      });
-    });
-    expect(result.current.isKitchenPreempted).toBe(false);
-    expect(result.current.kdsRole).toBe('kitchen');
   });
 
   it('Out-of-order response test: slow release resolving after newer claim does not overwrite kitchen role', async () => {
@@ -234,79 +192,73 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
     await flushMicrotasks();
 
-    // Start slow release (do not await yet)
     let pendingRelease: Promise<void>;
     act(() => {
       pendingRelease = result.current.handleReleaseKitchenRole();
     });
     expect(result.current.kdsRole).toBe('staff');
 
-    // Immediately re-claim kitchen role before release finishes
     await act(async () => {
       const claimRes = await result.current.handleClaimKitchenRole(true);
       expect(claimRes.success).toBe(true);
     });
     expect(result.current.kdsRole).toBe('kitchen');
 
-    // Now the stale release finishes late
     await act(async () => {
       resolveRelease({ ok: true, status: 200, json: async () => ({ success: true }) });
       await pendingRelease!;
     });
 
-    // Must remain kitchen with no preemption
     expect(result.current.kdsRole).toBe('kitchen');
     expect(result.current.isKitchenPreempted).toBe(false);
   });
 
-  it('Real preemption test: active unexpired takeover by another device demotes to staff and fires popup once', async () => {
+  it('Sends heartbeat at 180s interval when holding kitchen role and demotes on HTTP 409 PREEMPTED', async () => {
+    vi.useFakeTimers();
+
     const { result } = renderHook(() => useKdsMutexSession('kitchen', true, true));
     await flushMicrotasks();
 
     await act(async () => {
-      const claimRes = await result.current.handleClaimKitchenRole(false);
-      expect(claimRes.success).toBe(true);
+      await result.current.handleClaimKitchenRole(false);
     });
-    expect(result.current.kdsRole).toBe('kitchen');
+    expect(mockState.apiFetch).toHaveBeenCalledTimes(1);
 
-    const now = Date.now();
-    // Server confirms another tablet has actively taken over the unexpired lease
+    // At 60s (old interval): no heartbeat yet
     await act(async () => {
-      mockState.snapshotCallbacks[0]({
-        exists: () => true,
-        data: () => ({
-          activeKitchenDeviceId: 'tab_tablet_B',
-          lastHeartbeat: new Date(now).toISOString(),
-          leaseExpiresAt: new Date(now + KDS_LEASE_DURATION_MS).toISOString(),
-        }),
-        metadata: { fromCache: false, hasPendingWrites: false },
-      });
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(mockState.apiFetch).toHaveBeenCalledTimes(1);
+
+    // At 180s: heartbeat fires once
+    await act(async () => {
+      vi.advanceTimersByTime(120_000);
+    });
+    expect(mockState.apiFetch).toHaveBeenCalledWith(
+      '/api/kds/heartbeat',
+      expect.objectContaining({ method: 'POST' })
+    );
+
+    // Next heartbeat responds 409 PREEMPTED -> demotes cleanly
+    mockState.apiFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ code: 'PREEMPTED' }),
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(KDS_HEARTBEAT_INTERVAL_MS);
     });
 
     expect(result.current.kdsRole).toBe('staff');
     expect(result.current.isKitchenPreempted).toBe(true);
 
-    // Dismissing alert clears popup and subsequent snapshots while in staff mode do NOT re-trigger it
     act(() => {
       result.current.dismissPreemptedAlert();
     });
     expect(result.current.isKitchenPreempted).toBe(false);
-
-    await act(async () => {
-      mockState.snapshotCallbacks[0]({
-        exists: () => true,
-        data: () => ({
-          activeKitchenDeviceId: 'tab_tablet_B',
-          lastHeartbeat: new Date(now + 5000).toISOString(),
-          leaseExpiresAt: new Date(now + 5000 + KDS_LEASE_DURATION_MS).toISOString(),
-        }),
-        metadata: { fromCache: false, hasPendingWrites: false },
-      });
-    });
-    expect(result.current.isKitchenPreempted).toBe(false);
   });
 
-  it('Staff mode zero-write guard: staff role sends 0 heartbeats and never triggers false preemption', async () => {
+  it('Staff mode zero-write guard: staff role sends 0 heartbeats', async () => {
     vi.useFakeTimers();
     window.localStorage.setItem('kds-login-role-v2', 'staff');
 
@@ -314,22 +266,7 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     await flushMicrotasks();
 
     expect(result.current.kdsRole).toBe('staff');
-    const now = Date.now();
 
-    // Another device holds active kitchen role
-    await act(async () => {
-      mockState.snapshotCallbacks[0]?.({
-        exists: () => true,
-        data: () => ({
-          activeKitchenDeviceId: 'tab_tablet_master',
-          lastHeartbeat: new Date(now).toISOString(),
-          leaseExpiresAt: new Date(now + KDS_LEASE_DURATION_MS).toISOString(),
-        }),
-        metadata: { fromCache: false, hasPendingWrites: false },
-      });
-    });
-
-    // Advance well past multiple heartbeat intervals
     await act(async () => {
       vi.advanceTimersByTime(KDS_HEARTBEAT_INTERVAL_MS * 3);
     });
@@ -373,14 +310,5 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
 
     expect(result.current.kdsRole).toBe('staff');
     expect(window.localStorage.getItem('kds-login-role-v2')).toBe('kitchen');
-  });
-
-  it('Skips kds_presence Firestore subscription when Firebase Auth has no restored user', async () => {
-    mockState.firebaseUser = null;
-
-    renderHook(() => useKdsMutexSession('kitchen', true, true));
-    await flushMicrotasks();
-
-    expect(mockState.snapshotCallbacks).toHaveLength(0);
   });
 });

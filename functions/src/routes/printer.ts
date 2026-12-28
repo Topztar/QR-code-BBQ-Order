@@ -1,6 +1,5 @@
 import { PRINTER_CONSTANTS } from '@sabay/shared';
 import express from 'express';
-import { updateStaffPin } from '../auth';
 import {
   createGetCachedSettings,
   sendToNetworkPrinter,
@@ -39,21 +38,6 @@ get('/printer/config', async (_req, res) => {
 // 15. Print Logs
 put('/printer/config', requireStaffAuth, handleSavePrinterIp);
 post('/printer/config', requireStaffAuth, handleSavePrinterIp);
-
-// 35. Staff PIN Authentication & Verification Endpoints
-post('/printer/pin', requireStaffAuth, async (req, res) => {
-  const { currentPin, newPin } = req.body;
-  try {
-    const result = await updateStaffPin(db, currentPin, newPin, '目前解鎖金鑰輸入錯誤！');
-    if (!result.ok) {
-      return res.status(result.status).json({ error: result.error });
-    }
-    return res.json({ success: true, message: result.message });
-  } catch (error) {
-    console.error('Error updating PIN via printer/pin:', error);
-    sendErrorResponse(res, error);
-  }
-});
 
 // Export Express App as Cloud Function
 

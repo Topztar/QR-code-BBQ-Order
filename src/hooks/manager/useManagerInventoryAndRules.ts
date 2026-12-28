@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { Ingredient } from '../../types';
 import { apiFetch } from '../../lib/api';
 import { useDashboardStore } from '../../stores/dashboard/useDashboardStore';
@@ -84,19 +84,15 @@ export function useManagerInventoryAndRules({
       const res = await apiFetch('/api/inventory/logs');
       if (res.ok) {
         const data = await res.json();
-        setDbInventoryLogs(data);
+        const normalizedLogs = Array.isArray(data)
+          ? data
+          : (Array.isArray(data?.logs) ? data.logs : []);
+        setDbInventoryLogs(normalizedLogs);
       }
     } catch (e) {
       console.warn('[Inventory logs load error]:', e);
     }
   }, [setDbInventoryLogs]);
-
-  // Only fetch full inventory logs when viewing the EOD tab (inventory tab runs its own paginated limit=20 fetch)
-  useEffect(() => {
-    if (activeSubTab === 'eod') {
-      fetchInventoryLogs();
-    }
-  }, [activeSubTab, fetchInventoryLogs]);
 
   const handleAddGlobalRule = async () => {
     if (!newRuleName.trim()) {

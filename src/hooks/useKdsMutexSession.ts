@@ -1,13 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import {
-  KDS_HEARTBEAT_INTERVAL_MS,
-  KDS_LEASE_DURATION_MS,
-  isKdsLeaseActiveByOther,
-} from '@sabay/shared';
+import { KDS_HEARTBEAT_INTERVAL_MS } from '@sabay/shared';
 import { KdsSession } from '../types';
 import { safeStorage, safeSessionStorage } from '../lib/safeStorage';
 import { apiFetch } from '../lib/api';
-import { isFirebaseSyncEnabled, ensureFirebaseAuthReady, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { sessionAuth } from '../lib/sessionAuth';
 import { useStaffAuthState } from './useStaffAuthState';
 
@@ -73,6 +68,7 @@ export function useKdsMutexSession(
   const demoteDueToPreemption = useCallback(() => {
     hasConfirmedLockRef.current = false;
     lastConfirmedAtRef.current = 0;
+    setKdsSession(null);
     persistRole('staff');
     setIsKitchenPreempted(true);
   }, [persistRole]);
@@ -106,78 +102,12 @@ export function useKdsMutexSession(
     }
   }, [currentDeviceId, demoteDueToPreemption]);
 
-  // Firestore real-time presence listener (server-confirmed snapshots only; ignores stale IndexedDB cache)
-  useEffect(() => {
-    // GUARD: Attach KDS presence listener strictly on kitchen view with verified session credentials
-    if (activeTab !== 'kitchen' || !isStaffAuthenticated) return;
-    let unsubscribeFirestore = () => {};
-    let isCancelled = false;
+  // Multi-station mode: backend persists per-device leases at `kds_presence/device_<id>`,
+  // so the legacy singleton `kds_presence/kitchen` Firestore onSnapshot listener is intentionally omitted
+  // to avoid wasted reads while keeping same-browser multi-tab BroadcastChannel coordination and 180s HTTP heartbeats.
+  void syncActive;
 
-    if (isFirebaseSyncEnabled()) {
-      (async () => {
-        try {
-          const user = await ensureFirebaseAuthReady();
-          if (isCancelled || !user) return;
-
-          const [db, { doc, onSnapshot }] = await Promise.all([
-            getFirestoreDb(),
-            getFirestoreModule(),
-          ]);
-          if (isCancelled || !db) return;
-
-          unsubscribeFirestore = onSnapshot(doc(db, 'kds_presence', 'kitchen'), (snapshot) => {
-            if (isCancelled) return;
-
-            // Skip stale local IndexedDB cache or unconfirmed local writes to prevent false-positive preemption popups
-            if (snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites) {
-              return;
-            }
-
-            if (snapshot.exists()) {
-              const data = snapshot.data();
-              const formatted: KdsSession = {
-                activeKitchenDeviceId: data.activeKitchenDeviceId || null,
-                claimedAt: data.claimedAt || null,
-                lastHeartbeat: data.lastHeartbeat || null,
-                leaseExpiresAt: data.leaseExpiresAt || null,
-              };
-              setKdsSession(formatted);
-
-              if (formatted.activeKitchenDeviceId === currentDeviceId) {
-                hasConfirmedLockRef.current = true;
-                lastConfirmedAtRef.current = Date.now();
-                return;
-              }
-
-              // Only trigger preemption if THIS tab was confirmed as active kitchen master,
-              // is not mid-claim, and another device holds an unexpired lease.
-              if (
-                kdsRoleRef.current === 'kitchen' &&
-                hasConfirmedLockRef.current &&
-                !isClaimingRef.current &&
-                isKdsLeaseActiveByOther(formatted, currentDeviceId, Date.now(), KDS_LEASE_DURATION_MS)
-              ) {
-                demoteDueToPreemption();
-              }
-            } else {
-              setKdsSession(null);
-            }
-          }, (error) => {
-            console.warn('[KDS Presence] Firestore subscription error:', error);
-          });
-        } catch (err) {
-          console.warn('[KDS Presence] Failed to initialize Firestore listener:', err);
-        }
-      })();
-    }
-
-    return () => {
-      isCancelled = true;
-      unsubscribeFirestore();
-    };
-  }, [syncActive, currentDeviceId, activeTab, isStaffAuthenticated, demoteDueToPreemption]);
-
-  // Low-frequency lease renewal (60s) & tab-close cleanup (ONLY when holding active kitchen role)
+  // Low-frequency lease renewal (180s) & tab-close cleanup (ONLY when holding active kitchen role)
   useEffect(() => {
     if (activeTab !== 'kitchen' || !isStaffAuthenticated || kdsRole !== 'kitchen') return;
 
@@ -280,8 +210,12 @@ export function useKdsMutexSession(
       }
 
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
         hasConfirmedLockRef.current = true;
         lastConfirmedAtRef.current = Date.now();
+        if (data?.session) {
+          setKdsSession(data.session);
+        }
         persistRole('kitchen');
         setIsKitchenPreempted(false);
         try {
@@ -313,6 +247,7 @@ export function useKdsMutexSession(
 
     hasConfirmedLockRef.current = false;
     lastConfirmedAtRef.current = 0;
+    setKdsSession(null);
     persistRole('staff');
     setIsKitchenPreempted(false);
 

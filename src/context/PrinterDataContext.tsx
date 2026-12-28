@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef, ReactNode } from 'react';
 import { apiFetch } from '../lib/api';
 import { PRINTER_CONSTANTS } from '@sabay/shared';
 import { printViaBridge, normalizePort, DEFAULT_POS_BRIDGE_URL } from '../lib/posBridgeClient';
@@ -25,10 +25,16 @@ interface ProviderProps {
 export function PrinterDataProvider({ children, activeTab }: ProviderProps) {
   const [printerIp, setPrinterIp] = useState<string>(PRINTER_CONSTANTS.DEFAULT_IP);
   const [printLogs, setPrintLogs] = useState<any[]>([]);
+  const hasFetchedRef = useRef<boolean>(false);
 
-  // Fetch printer config & logs on mount / when activeTab changes
+  // Fetch printer config & logs once per staff portal session (avoid refetching on every kitchen/admin/cashier switch)
   useEffect(() => {
-    if (activeTab === 'customer') return;
+    if (activeTab === 'customer') {
+      hasFetchedRef.current = false;
+      return;
+    }
+    if (hasFetchedRef.current) return;
+    hasFetchedRef.current = true;
 
     const fetchPrinterData = async () => {
       try {
@@ -49,6 +55,7 @@ export function PrinterDataProvider({ children, activeTab }: ProviderProps) {
           }
         }
       } catch (err) {
+        hasFetchedRef.current = false;
         console.warn('[Printer Data Fetch Warning]', err);
       }
     };

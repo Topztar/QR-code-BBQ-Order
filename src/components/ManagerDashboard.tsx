@@ -53,9 +53,6 @@ interface ManagerDashboardProps {
   orders: Order[];
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   onRestock: (id: string, amount: number) => Promise<void>;
-
-  /** @deprecated Retained for upstream App.tsx compatibility. Pass to marketing tab when push broadcast is enabled. */
-  onSendPromoPush?: (notif: { title: string; message: string; badge: string }) => Promise<void>;
   onToggleMenuItemAvailability: (id: string, targetType?: SoldOutType) => Promise<void>;
   menuItems: any[];
   onAddMenuItem?: (item: any) => Promise<void>;

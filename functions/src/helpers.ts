@@ -328,10 +328,13 @@ export function createHandleSavePrinterIp(db: Firestore): express.RequestHandler
         livePrinterSettings: currentSettings
       }, { merge: true });
       setCachedSettings(null);
+      setCachedStaffBootstrap(null);
 
       res.json({ success: true, ip: targetIp });
     } catch (error) {
-      res.status(500).send(error);
+      const errorId = `err_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+      console.error(`[API Error] [${errorId}] 儲存印表機 IP 失敗:`, error);
+      res.status(500).json({ error: '儲存印表機 IP 失敗，請稍後再試或聯繫管理員', errorId });
     }
   };
 }
@@ -360,21 +363,34 @@ export function createHandleSavePrinterSettings(db: Firestore): express.RequestH
         { merge: true }
       );
       setCachedSettings(null);
+      setCachedStaffBootstrap(null);
       res.json({ success: true });
     } catch (error) {
-      res.status(500).send(error);
+      const errorId = `err_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+      console.error(`[API Error] [${errorId}] 儲存印表機設定失敗:`, error);
+      res.status(500).json({ error: '儲存印表機設定失敗，請稍後再試或聯繫管理員', errorId });
     }
   };
 }
 
 // ============================================================
-// 🧹 processMenuItemSoldOut — 消除重複的 soldOutAt 邏輯 (P2 改善 6)
+// 🧹 processMenuItemSoldOut — 統一委派 @sabay/shared SSOT (isMenuItemAvailable)
 // ============================================================
 export function processMenuItemSoldOut(item: any, now: Date): any {
-  // If inventory tracking is enabled and quantity <= 0, automatically lock as sold out
-  if (item.trackInventory && typeof item.inventoryCount === 'number' && item.inventoryCount <= 0) {
+  const nowDateTwStr = getTaipeiTimeComponents(now.getTime()).dateStr;
+
+  // Legacy compatibility: derive soldOutDate from soldOutAt when daily sold-out item lacks soldOutDate
+  if (item.soldOutType === 'daily' && !item.soldOutDate && item.soldOutAt) {
+    const soldAtMs = new Date(item.soldOutAt).getTime();
+    if (Number.isFinite(soldAtMs)) {
+      item.soldOutDate = getTaipeiTimeComponents(soldAtMs).dateStr;
+    }
+  }
+
+  const availability = isMenuItemAvailable(item, nowDateTwStr);
+  if (!availability.available) {
     item.available = false;
-    if (!item.soldOutType || item.soldOutType === 'none') {
+    if (availability.reason === 'out_of_stock' && (!item.soldOutType || item.soldOutType === 'none')) {
       item.soldOutType = 'permanent';
     }
     if (!item.soldOutAt) {
@@ -383,38 +399,12 @@ export function processMenuItemSoldOut(item: any, now: Date): any {
     return item;
   }
 
-  if (item.available === false) {
-    if (!item.soldOutAt) {
-      item.soldOutAt = now.toISOString();
-    } else if (item.soldOutType === 'daily') {
-      const soldDate = new Date(item.soldOutAt);
-      if (!isNaN(soldDate.getTime())) {
-        // Convert soldDate to Asia/Taipei string (YYYY-MM-DD)
-        const soldDateTwStr = new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'Asia/Taipei',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(soldDate);
-        
-        const nowDateTwStr = new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'Asia/Taipei',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(now);
-        
-        // If current Taiwan date is greater than the date it was sold out, it should be restored
-        // (unless inventory tracking is enabled and inventory is still <= 0)
-        if (nowDateTwStr > soldDateTwStr && (!item.trackInventory || (item.inventoryCount ?? 0) > 0)) {
-          item.available = true;
-          item.soldOutAt = null;
-          item.soldOutType = 'none';
-          item.soldOutDate = null;
-        }
-      }
-    }
-  } else if (item.soldOutAt) {
+  item.available = true;
+  if (item.soldOutType === 'daily') {
+    item.soldOutType = 'none';
+    item.soldOutDate = null;
+  }
+  if (item.soldOutAt) {
     item.soldOutAt = null;
   }
   return item;

@@ -20,10 +20,6 @@ interface StaffPortalContainerProps {
 }
 
 function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, onStaffLogout }: StaffPortalContainerProps) {
-  const handleSendPromoPush = async (notif: { title: string; message: string; badge?: string }) => {
-    // NOTE: Implemented in future marketing module
-    console.info('[Marketing Module Backlog] Promo push broadcast deferred to Phase 6+', notif);
-  };
   const {
     menuItems,
     categories,
@@ -146,8 +142,6 @@ function StaffPortalInner({ activeTab, lang, adminSubTab, setAdminSubTab, onStaf
           onUpdateOrderStatus={handleUpdateOrderStatus}
           onRestock={handleRestock}
           onToggleMenuItemAvailability={handleToggleMenuItemAvailability}
-          // @deprecated Reserved for Phase 6 marketing extension to prevent false positive dead code alerts
-          onSendPromoPush={handleSendPromoPush}
           menuItems={menuItems}
           onAddMenuItem={handleAddMenuItem}
           onEditMenuItem={handleEditMenuItem}

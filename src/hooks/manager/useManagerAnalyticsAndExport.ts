@@ -207,8 +207,26 @@ export function useManagerAnalyticsAndExport({
   };
 
   // Export Inventory CSV Report
-  const handleExportInventoryReport = () => {
-    const flatData = dbInventoryLogs.map(l => ({
+  const handleExportInventoryReport = async () => {
+    let logsToExport: any[] = Array.isArray(dbInventoryLogs)
+      ? dbInventoryLogs
+      : (Array.isArray((dbInventoryLogs as any)?.logs) ? (dbInventoryLogs as any).logs : []);
+
+    if (logsToExport.length === 0) {
+      try {
+        const res = await apiFetch('/api/inventory/logs?limit=100');
+        if (res.ok) {
+          const data = await res.json();
+          logsToExport = Array.isArray(data)
+            ? data
+            : (Array.isArray(data?.logs) ? data.logs : []);
+        }
+      } catch (err) {
+        console.warn('[Inventory CSV Export] Failed to fetch inventory logs:', err);
+      }
+    }
+
+    const flatData = logsToExport.map(l => ({
       timestamp: new Date(l.timestamp).toLocaleString(),
       ingredientName: l.ingredientName,
       type: l.type === 'incoming' ? '大批入採進貨' : (l.type === 'outgoing' ? '顧客消費抵消' : '手控盤核壞報'),

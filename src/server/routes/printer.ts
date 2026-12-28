@@ -43,26 +43,6 @@ export function registerPrinterRoutes(app: express.Express, ctx: PrinterRouteCon
     res.json({ success: true, message: '虛擬出單記錄已全部清除' });
   });
 
-  // Get promotional push notification list
-  app.get('/api/push-notifications', (_req, res) => {
-    res.json(ctx.getPromoNotifications());
-  });
-
-  // Broadcast promotional/special notification coupon
-  app.post('/api/send-promo-push', (req, res) => {
-    const { title, message, badge } = req.body;
-    const newNotif = {
-      id: `notif-${Date.now()}`,
-      timestamp: new Date().toLocaleTimeString(),
-      title: title || '沙貝限時優惠 🇹🇭',
-      message: message || '老闆瘋了！即刻點餐全單享特別折扣！',
-      badge: badge || 'PROMO',
-      isRead: false
-    };
-    ctx.getPromoNotifications().push(newNotif);
-    res.status(201).json(newNotif);
-  });
-
   // Get printer IP configuration
   app.get('/api/printer/config', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

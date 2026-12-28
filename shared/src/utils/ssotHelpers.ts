@@ -32,7 +32,13 @@ export function isMenuItemAvailable(dish: any, todayDateStr: string): MenuItemAv
   }
 
   if (dish.soldOutType === 'daily') {
-    const soldOutDate = typeof dish.soldOutDate === 'string' ? dish.soldOutDate.trim() : '';
+    let soldOutDate = typeof dish.soldOutDate === 'string' ? dish.soldOutDate.trim() : '';
+    if (!soldOutDate && dish.soldOutAt) {
+      const soldAtMs = new Date(dish.soldOutAt).getTime();
+      if (Number.isFinite(soldAtMs)) {
+        soldOutDate = getTaipeiTimeComponents(soldAtMs).dateStr;
+      }
+    }
     if (soldOutDate && todayDateStr && soldOutDate >= todayDateStr) {
       return { available: false, reason: 'daily_sold_out' };
     }
@@ -392,8 +398,8 @@ export function validateReservationConflicts(
   return { isValid: true };
 }
 
-export const KDS_LEASE_DURATION_MS = 150_000;
-export const KDS_HEARTBEAT_INTERVAL_MS = 60_000;
+export const KDS_LEASE_DURATION_MS = 450_000;
+export const KDS_HEARTBEAT_INTERVAL_MS = 180_000;
 
 export interface KdsLeaseEvaluationResult {
   allowed: boolean;
