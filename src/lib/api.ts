@@ -2,6 +2,14 @@ import { safeStorage, safeSessionStorage, clearStaffSessionTokens } from './safe
 
 let _cachedAppCheckToken: string | null = null;
 let _appCheckTokenExpiry: number = 0;
+let _appCheckTokenInFlight: Promise<string | null> | null = null;
+
+/** @internal Reset module-level App Check cache for isolated unit tests */
+export function resetAppCheckCacheForTests(): void {
+  _cachedAppCheckToken = null;
+  _appCheckTokenExpiry = 0;
+  _appCheckTokenInFlight = null;
+}
 
 export const getAuthHeader = async (opts: { skipAuth?: boolean; skipAppCheck?: boolean } = {}) => {
   const headers: Record<string, string> = {};
@@ -19,25 +27,37 @@ export const getAuthHeader = async (opts: { skipAuth?: boolean; skipAppCheck?: b
     Boolean((window as any).__FIREBASE_APPCHECK_KEY__ || (import.meta as any).env?.VITE_RECAPTCHA_SITE_KEY);
 
   if (!opts.skipAppCheck && hasAppCheckKey) {
-    try {
-      const now = Date.now();
-      // If we have a valid unexpired token, reuse it directly
-      if (_cachedAppCheckToken && now <= _appCheckTokenExpiry) {
-        headers['X-Firebase-AppCheck'] = _cachedAppCheckToken;
-      } else if (now > _appCheckTokenExpiry) {
-        // Lazily load Firebase App Check only when a protected/write API request actually runs
-        const { getAppCheckTokenSafe } = await import('./firebase');
-        const token = await getAppCheckTokenSafe(2500);
-        if (token) {
-          _cachedAppCheckToken = token;
-          _appCheckTokenExpiry = now + 55 * 60 * 1000;
-          headers['X-Firebase-AppCheck'] = token;
-        }
+    const now = Date.now();
+    // If we have a valid unexpired token, reuse it directly
+    if (_cachedAppCheckToken && now <= _appCheckTokenExpiry) {
+      headers['X-Firebase-AppCheck'] = _cachedAppCheckToken;
+    } else if (now > _appCheckTokenExpiry) {
+      if (!_appCheckTokenInFlight) {
+        _appCheckTokenInFlight = (async () => {
+          try {
+            // Lazily load Firebase App Check only when a protected/write API request actually runs
+            const { getAppCheckTokenSafe } = await import('./firebase');
+            const token = await getAppCheckTokenSafe(2500);
+            if (token) {
+              _cachedAppCheckToken = token;
+              _appCheckTokenExpiry = Date.now() + 55 * 60 * 1000;
+              return token;
+            }
+            return null;
+          } catch (err) {
+            console.warn('App Check Token 獲取超時或失敗 (暫緩重試 60 秒，軟性放行):', err);
+            // Back off for 60 seconds so subsequent requests don't repeatedly block
+            _appCheckTokenExpiry = Date.now() + 60 * 1000;
+            return null;
+          } finally {
+            _appCheckTokenInFlight = null;
+          }
+        })();
       }
-    } catch (err) {
-      console.warn('App Check Token 獲取超時或失敗 (暫緩重試 60 秒，軟性放行):', err);
-      // Back off for 60 seconds so subsequent requests don't repeatedly block
-      _appCheckTokenExpiry = Date.now() + 60 * 1000;
+      const token = await _appCheckTokenInFlight;
+      if (token) {
+        headers['X-Firebase-AppCheck'] = token;
+      }
     }
   }
   return headers;

@@ -7,7 +7,7 @@ import {
 import { KdsSession } from '../types';
 import { safeStorage, safeSessionStorage } from '../lib/safeStorage';
 import { apiFetch } from '../lib/api';
-import { isFirebaseSyncEnabled, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
+import { isFirebaseSyncEnabled, ensureFirebaseAuthReady, getFirestoreDb, getFirestoreModule } from '../lib/firebase';
 import { sessionAuth } from '../lib/sessionAuth';
 import { useStaffAuthState } from './useStaffAuthState';
 
@@ -116,6 +116,9 @@ export function useKdsMutexSession(
     if (isFirebaseSyncEnabled()) {
       (async () => {
         try {
+          const user = await ensureFirebaseAuthReady();
+          if (isCancelled || !user) return;
+
           const [db, { doc, onSnapshot }] = await Promise.all([
             getFirestoreDb(),
             getFirestoreModule(),

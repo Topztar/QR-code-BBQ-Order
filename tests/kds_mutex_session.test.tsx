@@ -14,6 +14,7 @@ const mockState = {
   apiFetch: vi.fn(),
   isStaffAuthenticated: true,
   isFirebaseSyncEnabled: true,
+  firebaseUser: { uid: 'staff-uid-1' } as { uid: string } | null,
 };
 
 vi.mock('../src/hooks/useStaffAuthState', () => ({
@@ -33,6 +34,7 @@ vi.mock('../src/lib/sessionAuth', () => ({
 
 vi.mock('../src/lib/firebase', () => ({
   isFirebaseSyncEnabled: () => mockState.isFirebaseSyncEnabled,
+  ensureFirebaseAuthReady: async () => mockState.firebaseUser,
   getFirestoreDb: async () => ({ __mockDb: true }),
   getFirestoreModule: async () => ({
     doc: (_db: any, col: string, id: string) => ({ col, id }),
@@ -61,6 +63,7 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
     mockState.snapshotCallbacks = [];
     mockState.isStaffAuthenticated = true;
     mockState.isFirebaseSyncEnabled = true;
+    mockState.firebaseUser = { uid: 'staff-uid-1' };
     window.localStorage.clear();
     window.sessionStorage.clear();
 
@@ -370,5 +373,14 @@ describe('useKdsMutexSession — SSOT, Stale Cache, Race Conditions & Preemption
 
     expect(result.current.kdsRole).toBe('staff');
     expect(window.localStorage.getItem('kds-login-role-v2')).toBe('kitchen');
+  });
+
+  it('Skips kds_presence Firestore subscription when Firebase Auth has no restored user', async () => {
+    mockState.firebaseUser = null;
+
+    renderHook(() => useKdsMutexSession('kitchen', true, true));
+    await flushMicrotasks();
+
+    expect(mockState.snapshotCallbacks).toHaveLength(0);
   });
 });
