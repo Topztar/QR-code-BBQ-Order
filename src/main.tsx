@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { RootErrorBoundary } from './components/RootErrorBoundary';
 import { attemptChunkRecovery, isChunkLoadError } from './lib/chunkRecovery';
+import { handleFirestoreAssertionError } from './lib/firestoreAssertionGuard';
 import './index.css';
 
 // Global error and unhandled promise rejection resilience handlers
@@ -45,10 +46,18 @@ if (typeof window !== 'undefined') {
       attemptChunkRecovery(event.reason, 'unhandledrejection');
       return;
     }
+    if (handleFirestoreAssertionError(event.reason)) {
+      event.preventDefault();
+      return;
+    }
     console.error('[Global UnhandledRejection] Promise error:', event.reason);
   });
 
   window.addEventListener('error', (event) => {
+    if (handleFirestoreAssertionError(event.error || event.message)) {
+      event.preventDefault();
+      return;
+    }
     console.error('[Global WindowError] Caught unhandled runtime error:', event.message || event.error);
   });
 }
