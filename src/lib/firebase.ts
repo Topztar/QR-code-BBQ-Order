@@ -44,15 +44,15 @@ export async function ensureAppCheck(): Promise<any> {
     if (!recaptchaSiteKey) return null;
 
     try {
-      const [app, { initializeAppCheck, ReCaptchaV3Provider }] = await Promise.all([
+      const [app, { initializeAppCheck, ReCaptchaEnterpriseProvider }] = await Promise.all([
         getFirebaseApp(),
         import('firebase/app-check'),
       ]);
       appCheckInstance = initializeAppCheck(app, {
-        provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+        provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
         isTokenAutoRefreshEnabled: true,
       });
-      console.log('[Firebase AppCheck] Initialized successfully with ReCaptchaV3Provider');
+      console.log('[Firebase AppCheck] Initialized successfully with ReCaptchaEnterpriseProvider');
       return appCheckInstance;
     } catch (err) {
       console.warn('[Firebase AppCheck] Initialization skipped or debug fallback active:', err);
